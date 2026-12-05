@@ -2,8 +2,16 @@
  * Per-session in-memory state shared by all glm handlers. Nothing here is
  * persisted; a new session or a reload starts clean.
  */
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Model } from "@earendil-works/pi-ai";
 import type { GlmConfig } from "./config.ts";
+
+/** Everything the modules need, passed to handlers instead of globals. */
+export interface GlmRuntime {
+	pi: ExtensionAPI;
+	config: GlmConfig;
+	state: GlmState;
+}
 
 /** What the last request asked for, after pi's own clamp of `max_tokens` to the context window. */
 export interface OutputWindowRecord {

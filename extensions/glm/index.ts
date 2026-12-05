@@ -7,20 +7,14 @@
 import { getAgentDir, type ExtensionAPI, type SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { loadConfig, type GlmConfig } from "./config.ts";
+import { registerGlmCommand, reloadConfig } from "./command.ts";
 import { CONTINUE_CUSTOM_TYPE, CONTINUE_TEXT, outputRoom, shouldContinue } from "./continue.ts";
 import { trackToolResult } from "./doom-loop.ts";
 import { guardThinking } from "./guard.ts";
 import { MICROCOMPACT_CUSTOM_TYPE, formatMicrocompact, planMicrocompact } from "./microcompact.ts";
 import { observeOutput } from "./output.ts";
 import { contextPressure } from "./settings.ts";
-import { createState, isGlm, noteModel, resetRunState, type GlmState, type MicrocompactRecord } from "./state.ts";
-
-/** Everything the modules need, passed to handlers instead of globals. */
-export interface GlmRuntime {
-	pi: ExtensionAPI;
-	config: GlmConfig;
-	state: GlmState;
-}
+import { createState, isGlm, noteModel, resetRunState, type GlmRuntime, type MicrocompactRecord } from "./state.ts";
 
 export default function glm(pi: ExtensionAPI): void {
 	const runtime: GlmRuntime = { pi, config: loadConfig({ agentDir: getAgentDir() }), state: createState() };
@@ -81,4 +75,6 @@ export default function glm(pi: ExtensionAPI): void {
 		if (!entry.data) return undefined;
 		return new Text(theme.fg("dim", formatMicrocompact(entry.data)), 0, 0);
 	});
+
+	registerGlmCommand(pi, runtime, () => reloadConfig(runtime));
 }
