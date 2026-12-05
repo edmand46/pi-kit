@@ -80,7 +80,7 @@ export interface MockSessionOptions {
 	extensionFactories?: InlineExtension[];
 	settings?: Record<string, unknown>;
 	tools?: ToolDefinition[];
-	model?: FakeGlmModelOptions;
+	model?: Partial<FakeGlmModelOptions>;
 	thinkingLevel?: "off" | "low" | "high" | "max";
 	/** Omit to start without a thinking level (pi sends `thinking: {type: "disabled"}`). */
 	systemPrompt?: string;
