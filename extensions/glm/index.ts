@@ -4,12 +4,15 @@
  * One entry point registers every handler so the modules share state and run
  * in a fixed order. Everything is inert for models of other providers.
  */
-import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { loadConfig, type GlmConfig } from "./config.ts";
 import { CONTINUE_CUSTOM_TYPE, CONTINUE_TEXT, outputRoom, shouldContinue } from "./continue.ts";
 import { guardThinking } from "./guard.ts";
+import { MICROCOMPACT_CUSTOM_TYPE, formatMicrocompact, planMicrocompact } from "./microcompact.ts";
 import { observeOutput } from "./output.ts";
-import { createState, isGlm, noteModel, resetRunState, type GlmState } from "./state.ts";
+import { contextPressure } from "./settings.ts";
+import { createState, isGlm, noteModel, resetRunState, type GlmState, type MicrocompactRecord } from "./state.ts";
 
 /** Everything the modules need, passed to handlers instead of globals. */
 export interface GlmRuntime {
@@ -36,15 +39,26 @@ export default function glm(pi: ExtensionAPI): void {
 	pi.on("turn_end", (event, ctx) => {
 		const model = ctx.model;
 		if (!isGlm(model, runtime.config)) return undefined;
-		const room = outputRoom(model, ctx.getContextUsage()?.tokens);
+		const tokens = ctx.getContextUsage()?.tokens;
+		const entries: SessionBoundaryDraft[] = [];
+		if (!state.summarizing) {
+			const plan = planMicrocompact(ctx.sessionManager.buildSessionProjection(), runtime.config.microcompact, contextPressure(pi, model, tokens));
+			if (plan.record) {
+				state.microcompactTotal += 1;
+				state.microcompactTokensSaved += plan.record.tokensSaved;
+				state.lastMicrocompact = plan.record;
+				entries.push(...plan.edits, { type: "custom", customType: MICROCOMPACT_CUSTOM_TYPE, data: plan.record });
+			}
+		}
+		const room = outputRoom(model, tokens);
 		const decision = shouldContinue(event.message, runtime.config.continue, state.continueCount, room);
-		if (!decision.continue) return undefined;
-		state.continueCount += 1;
-		state.continueTotal += 1;
-		return {
-			entries: [{ type: "custom_message", customType: CONTINUE_CUSTOM_TYPE, content: CONTINUE_TEXT, display: false }],
-			continue: true,
-		};
+		if (decision.continue) {
+			state.continueCount += 1;
+			state.continueTotal += 1;
+			entries.push({ type: "custom_message", customType: CONTINUE_CUSTOM_TYPE, content: CONTINUE_TEXT, display: false });
+		}
+		if (entries.length === 0) return undefined;
+		return { entries, continue: decision.continue };
 	});
 
 	pi.on("agent_start", () => resetRunState(state));
@@ -55,4 +69,9 @@ export default function glm(pi: ExtensionAPI): void {
 	pi.on("session_compact_failed", () => { state.summarizing = false; });
 	pi.on("session_tree", () => { state.summarizing = false; });
 	pi.on("model_select", (event) => { noteModel(state, event.model); });
+
+	pi.registerEntryRenderer<MicrocompactRecord>(MICROCOMPACT_CUSTOM_TYPE, (entry, _options, theme) => {
+		if (!entry.data) return undefined;
+		return new Text(theme.fg("dim", formatMicrocompact(entry.data)), 0, 0);
+	});
 }
