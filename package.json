@@ -1,9 +1,12 @@
 {
   "name": "pi-kit",
-  "version": "1.1.0",
-  "description": "My pi setup as one package: unified bottom chrome, compact tool rows, idle compaction and skills.",
+  "version": "1.2.0",
+  "description": "My pi setup as one package: GLM tuning for Z.ai models, unified bottom chrome, compact tool rows, idle compaction and skills.",
+  "type": "module",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "glm",
+    "z.ai"
   ],
   "license": "MIT",
   "peerDependencies": {
@@ -14,6 +17,7 @@
   "pi": {
     "image": "./assets/bottom.png",
     "extensions": [
+      "./extensions/glm/index.ts",
       "./extensions/log-style.ts",
       "./extensions/idle-compact.ts",
       "./extensions/scheduler.ts",
@@ -24,5 +28,16 @@
       "./skills/brainstorm",
       "./skills/frontend-design"
     ]
+  },
+  "devDependencies": {
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "scripts": {
+    "test": "node --test test/glm/*.test.ts",
+    "check": "tsc --noEmit -p tsconfig.json"
   }
 }
