@@ -1,7 +1,8 @@
 # pi-kit
 
-My [pi](https://github.com/earendil-works/pi-coding-agent) setup as one package: the bottom
-chrome, compact tool rows, idle compaction, scheduled prompts and the skills I work with.
+My [pi](https://github.com/earendil-works/pi-coding-agent) setup as one package: tuning for Z.ai GLM
+models, the bottom chrome, compact tool rows, idle compaction, scheduled prompts and the skills I
+work with.
 
 ## Install
 
@@ -21,7 +22,68 @@ checkout. Restart pi or run `/reload` after installing.
 The package declares its resources under `pi` in `package.json`, so nothing is discovered by
 convention and nothing outside `extensions/` and `skills/` loads.
 
+`glm` has tests against a mock of the Z.ai endpoint. They need the dev dependencies, which pi
+itself never loads:
+
+```bash
+npm install          # dev dependencies only, for the tests
+npm test             # node --test test/glm/*.test.ts
+npm run check        # tsc --noEmit over extensions/glm and test
+```
+
 ## Extensions
+
+### `glm`
+
+Tuning for Z.ai GLM models (GLM-5.4 and later); inert for every other model. Active for the `zai`
+and `zai-coding-cn` providers and for any OpenAI-compatible model whose base URL is on `api.z.ai`
+or `open.bigmodel.cn`.
+
+- **Thinking guard.** GLM-5.4 rejects `thinking: { type: "disabled" }`. pi never sends it for these
+  models, but another extension or an SDK call can; the guard turns it back into `enabled` with
+  `clear_thinking: false` before the request leaves.
+- **Continue.** A response cut by the output limit is resumed with a hidden instruction — *Output
+  token limit hit. Resume directly — no apology, no recap of what you were doing. Pick up mid-thought
+  if that is where the cut happened. Break remaining work into smaller pieces.* — at most 3 times
+  per run, and only while the window still has 8192 tokens of output room. pi already clamps
+  `max_tokens` to that room; `glm` reads the value and does not change it.
+- **Microcompact.** When the context reaches 85% of pi's compaction threshold, text results of
+  `read`, `bash`, `grep`, `find`, `ls`, `edit`, `write` and `powershell` older than the last 5
+  assistant tool-call rounds are replaced with `[Old tool result content cleared]` in the session
+  tree — the same `context_edit` mechanism pi uses for its own edits, so branching and exports stay
+  consistent — and the full compaction stays out of the way. MCP tools and image results are never
+  touched; nothing is cleared for less than 256 tokens of savings. One dim line per clearing:
+  `glm microcompact · pressure 87% · cleared 12 results · ~9k tokens`. Idle is `idle-compact`'s job.
+- **Doom-loop reminder.** The third identical call (same tool, same arguments, key order aside) gets
+  a `<system-reminder>` appended to its result: the tool name and the count, never the input. Every
+  third repeat after that, at most 3 per run.
+
+`/glm` prints the model, context pressure, counters and the config path; `/glm apply` sets the
+model's top thinking level and prints the settings to paste; `/glm reload` re-reads
+`~/.pi/agent/glm.json`. Every key is optional, invalid values fall back to the default:
+
+```json
+{
+  "providers": ["zai", "zai-coding-cn"],
+  "baseUrlHosts": ["api.z.ai", "open.bigmodel.cn"],
+  "guard": { "enabled": true },
+  "continue": { "enabled": true, "maxPerTurn": 3, "minRoomTokens": 8192 },
+  "microcompact": {
+    "enabled": true,
+    "pressureRatio": 0.85,
+    "keepGroups": 5,
+    "minSavingsTokens": 256,
+    "compactableTools": ["read", "bash", "grep", "find", "ls", "edit", "write", "powershell"]
+  },
+  "doomLoop": { "enabled": true, "threshold": 3, "maxRemindersPerTurn": 3 }
+}
+```
+
+The `settings.json` values that go with it are in [Config the package does not carry](#config-the-package-does-not-carry):
+`defaultThinkingLevel: "max"`, a `compaction.modelOverrides` reserve of 131072 for `zai/glm-5.4`
+so a full 128K answer fits before compaction, a longer `httpIdleTimeoutMs` for slow thinking
+turns and more `retry.maxRetries`. Not covered: Z.ai's BigModel business error codes (retryable
+1120, 1230, 1234, 1302, 1303, 1305, 1312; the rest not) live inside pi's retry loop.
 
 ### `bottom`
 
@@ -113,28 +175,34 @@ pi install npm:pi-web-access
 `~/.pi/agent`, and this repo keeps a copy of it in [`config/`](config) so a new machine can be
 rebuilt from here. Copy the files over by hand — nothing restores them automatically:
 
-`settings.json` — theme, default model, tool defaults, compaction and the package list:
+`settings.json` — theme, default model, tool defaults, compaction and the package list. The GLM
+values are the ones `glm` is tuned for: thinking at `max`, a per-model compaction reserve of 131072
+so a full 128K answer fits before pi compacts, a 10-minute idle timeout for long thinking turns and
+more agent-level retries:
 
 ```json
 {
   "theme": "dark",
-  "defaultProvider": "deepseek",
-  "defaultModel": "deepseek-flash",
+  "defaultProvider": "zai",
+  "defaultModel": "glm-5.4",
   "defaultThinkingLevel": "max",
   "hideThinkingBlock": true,
   "enableInstallTelemetry": false,
   "collapseChangelog": false,
-  "defaultProjectTrust": "always",
+  "defaultProjectTrust": "ask",
+  "httpIdleTimeoutMs": 600000,
+  "retry": { "maxRetries": 10 },
   "terminal": {
     "showTerminalProgress": true
   },
   "packages": [
     "git:github.com/edmand46/pi-kit",
-    "npm:@juicesharp/rpiv-advisor",
-    "npm:@juicesharp/rpiv-ask-user-question",
     "npm:@juicesharp/rpiv-todo",
+    "npm:@juicesharp/rpiv-ask-user-question",
+    "npm:@juicesharp/rpiv-advisor",
     "npm:pi-memory",
-    "npm:pi-web-access"
+    "npm:pi-web-access",
+    "git:github.com/johnlindquist/pi-emphasis"
   ],
   "defaultTools": [
     "+grep",
@@ -143,7 +211,10 @@ rebuilt from here. Copy the files over by hand — nothing restores them automat
   ],
   "compaction": {
     "reserveTokens": 120000,
-    "keepRecentTokens": 20000
+    "keepRecentTokens": 20000,
+    "modelOverrides": {
+      "zai/glm-5.4": { "reserveTokens": 131072 }
+    }
   }
 }
 ```

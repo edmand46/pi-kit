@@ -1,22 +1,25 @@
 {
   "theme": "dark",
-  "defaultProvider": "deepseek",
-  "defaultModel": "deepseek-flash",
+  "defaultProvider": "zai",
+  "defaultModel": "glm-5.4",
   "defaultThinkingLevel": "max",
   "hideThinkingBlock": true,
   "enableInstallTelemetry": false,
   "collapseChangelog": false,
   "defaultProjectTrust": "ask",
+  "httpIdleTimeoutMs": 600000,
+  "retry": { "maxRetries": 10 },
   "terminal": {
     "showTerminalProgress": true
   },
   "packages": [
     "git:github.com/edmand46/pi-kit",
-    "npm:@juicesharp/rpiv-advisor",
-    "npm:@juicesharp/rpiv-ask-user-question",
     "npm:@juicesharp/rpiv-todo",
+    "npm:@juicesharp/rpiv-ask-user-question",
+    "npm:@juicesharp/rpiv-advisor",
     "npm:pi-memory",
-    "npm:pi-web-access"
+    "npm:pi-web-access",
+    "git:github.com/johnlindquist/pi-emphasis"
   ],
   "defaultTools": [
     "+grep",
@@ -25,6 +28,9 @@
   ],
   "compaction": {
     "reserveTokens": 120000,
-    "keepRecentTokens": 1000
+    "keepRecentTokens": 20000,
+    "modelOverrides": {
+      "zai/glm-5.4": { "reserveTokens": 131072 }
+    }
   }
 }
