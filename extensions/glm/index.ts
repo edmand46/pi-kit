@@ -8,6 +8,7 @@ import { getAgentDir, type ExtensionAPI, type SessionBoundaryDraft } from "@eare
 import { Text } from "@earendil-works/pi-tui";
 import { loadConfig, type GlmConfig } from "./config.ts";
 import { CONTINUE_CUSTOM_TYPE, CONTINUE_TEXT, outputRoom, shouldContinue } from "./continue.ts";
+import { trackToolResult } from "./doom-loop.ts";
 import { guardThinking } from "./guard.ts";
 import { MICROCOMPACT_CUSTOM_TYPE, formatMicrocompact, planMicrocompact } from "./microcompact.ts";
 import { observeOutput } from "./output.ts";
@@ -62,6 +63,12 @@ export default function glm(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_start", () => resetRunState(state));
+
+	pi.on("tool_result", (event, ctx) => {
+		if (!isGlm(ctx.model, runtime.config)) return undefined;
+		const decision = trackToolResult(event, runtime.config.doomLoop, state);
+		return decision.content ? { content: decision.content } : undefined;
+	});
 
 	pi.on("session_before_compact", () => { state.summarizing = true; });
 	pi.on("session_before_tree", () => { state.summarizing = true; });

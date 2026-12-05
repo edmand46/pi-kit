@@ -39,8 +39,6 @@ export interface GlmState {
 	streakKey: string | undefined;
 	streakCount: number;
 	streakToolName: string | undefined;
-	/** Reminder waiting to be attached to the next request's last tool result. */
-	pendingReminder: string | undefined;
 	remindersThisTurn: number;
 	remindersTotal: number;
 	/** True between `session_before_compact` and the summary's completion. */
@@ -61,7 +59,6 @@ export function createState(): GlmState {
 		streakKey: undefined,
 		streakCount: 0,
 		streakToolName: undefined,
-		pendingReminder: undefined,
 		remindersThisTurn: 0,
 		remindersTotal: 0,
 		summarizing: false,
@@ -77,7 +74,6 @@ export function resetRunState(state: GlmState): void {
 	state.streakKey = undefined;
 	state.streakCount = 0;
 	state.streakToolName = undefined;
-	state.pendingReminder = undefined;
 	state.remindersThisTurn = 0;
 }
 
