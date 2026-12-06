@@ -312,6 +312,12 @@ test("integration: the last row landed → the extension writes `status: done` a
 		server.setSteps([{ text: "ok" }]);
 		await recordedRun(mock, "привет");
 		assert.doesNotMatch(systemText(server, 2), /<flow>/, "the section is gone once the plan is done");
+
+		// And a finished plan is not woken up again: no entry, no run.
+		const activationsBefore = customEntries(mock.session.sessionManager.getEntries(), "flow.plan").length;
+		await mock.run("/flow demo");
+		assert.equal(customEntries(mock.session.sessionManager.getEntries(), "flow.plan").length, activationsBefore, "a finished plan is not activated again");
+		assert.equal(server.requests.length, 3, "and starts no run");
 	} finally {
 		mock.dispose();
 		await server.close();

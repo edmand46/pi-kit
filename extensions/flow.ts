@@ -655,6 +655,11 @@ export default function flow(pi: ExtensionAPI): void {
 				ctx.ui.notify(loaded.message, "warning");
 				return;
 			}
+			// A finished plan is not woken up again: it would only put its section back into every run.
+			if (loaded.plan.status === "done") {
+				ctx.ui.notify(`${loaded.plan.name ?? basename(path)}: status: done — nothing to run. plan_next({ plan }) still answers for it.`, "info");
+				return;
+			}
 			activate(path, ctx);
 			ctx.ui.notify(formatStatus(loaded.plan, loaded.wave), "info");
 			pi.sendUserMessage(`Flow: the plan ${path} is active. Call plan_next and send exactly what it returns.`, { deliverAs: "followUp" });

@@ -8,7 +8,8 @@
 - `/flow <plan>` activates a plan and starts the run; `/flow` — status; `/flow off` — deactivate; a plan written as `approved` in the session activates itself
 - A text-only turn with a wave ready is continued once per run by a hidden message
 - The last row marked — `status: done` is written by the extension; nothing else is — and the plan then stops being
-  active, so no later run pays a `plan_next` for it
+  active, so no later run pays a `plan_next` for it; `/flow` on a finished plan refuses to wake it
+- swarm's policy names the way in: plan → approve → flow runs it
 
 ### subagent
 - `task: "Task N"` with a plan `spec` expands into that row's `### Task N` section plus the plan's Context; a missing section is an error

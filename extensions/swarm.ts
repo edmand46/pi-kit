@@ -94,7 +94,7 @@ export const DELEGATION_POLICY = [
 	"- Reading: facts from 3+ files you have not opened, or an unfamiliar area → one `explorer` call first; ask for compressed facts with path:line.",
 	"- Independent questions: 2+ → ONE `subagent` call in `tasks` mode (up to 4 at once), never one after another.",
 	"- Keep here: a single-file change, a question one file answers, anything that needs this conversation's context.",
-	"- Implementation is not delegated in swarm mode: edit here, or go through the grilling flow (plan → /execute). Do not call worker or solver without a spec.",
+	"- Implementation is not delegated in swarm mode: edit here, or go through the grilling flow (plan → approve → flow runs it). Do not call worker or solver without a spec.",
 	"- Children start empty: goal, paths and output format go in the task; only the final message comes back.",
 ].join("\n");
 
