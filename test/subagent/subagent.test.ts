@@ -16,7 +16,7 @@ import { DEFAULT_CONFIG } from "../../extensions/glm/config.ts";
 import { buildPiArgs, readSpecStatus, settleResult, specGate, usageRecords } from "../../extensions/subagent/index.ts";
 import { createMockSession, MOCK_API_KEY } from "../helpers/session.ts";
 import { startMockZai, type MockStep } from "../helpers/mock-zai-server.ts";
-import { createRunningResult } from "../../extensions/subagent/child.ts";
+import { createRunningResult, envForChild } from "../../extensions/subagent/child.ts";
 
 const SUBAGENT_EXTENSION = fileURLToPath(new URL("../../extensions/subagent/index.ts", import.meta.url));
 
@@ -303,6 +303,25 @@ test("integration: worker refuses to run without an approved spec; no child is s
 		assert.equal((toolResult as { isError?: boolean })?.isError, true);
 	} finally {
 		mock.dispose();
+		await server.close();
+	}
+});
+
+test("the harness is never a child: PIKIT_SUBAGENT inherited from a worker's `npm test` is cleared for the session, kept for the children", async () => {
+	const saved = process.env.PIKIT_SUBAGENT;
+	process.env.PIKIT_SUBAGENT = "1";
+	const server = await startMockZai([{ text: "ok" }]);
+	try {
+		const mock = await createMockSession({ server, extensionPaths: [SUBAGENT_EXTENSION], catalog: ["glm-5.4", "glm-5.3-flash"], activeTools: ["subagent"] });
+		try {
+			assert.equal(process.env.PIKIT_SUBAGENT, undefined, "the test process is the parent here, not a child agent");
+			assert.equal(envForChild().PIKIT_SUBAGENT, "1", "a child still cannot spawn children");
+		} finally {
+			mock.dispose();
+		}
+	} finally {
+		if (saved === undefined) delete process.env.PIKIT_SUBAGENT;
+		else process.env.PIKIT_SUBAGENT = saved;
 		await server.close();
 	}
 });

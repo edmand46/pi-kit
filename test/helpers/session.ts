@@ -112,6 +112,10 @@ export async function createMockSession(options: MockSessionOptions): Promise<Mo
 	const agentDir = mkdtempSync(join(tmpdir(), "pi-kit-agent-"));
 	// Extensions read their config through getAgentDir() (PI_CODING_AGENT_DIR); keep them off the real ~/.pi/agent.
 	process.env.PI_CODING_AGENT_DIR = agentDir;
+	// The harness is never a child agent: a worker's `npm test` inherits PIKIT_SUBAGENT, and the
+	// subagent tool refuses to spawn inside a child — the integration tests would go red exactly
+	// where a plan's acceptance check runs them. The children still get the flag from child.ts.
+	delete process.env.PIKIT_SUBAGENT;
 	if (options.glmConfig) writeFileSync(join(agentDir, "glm.json"), JSON.stringify(options.glmConfig));
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null });
 	const baseUrl = `${options.server.url}/api/coding/paas/v4`;

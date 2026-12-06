@@ -142,7 +142,8 @@ export function applyEvent(result: SingleResult, event: JsonAgentSessionEvent): 
 	}
 }
 
-function envForChild(): NodeJS.ProcessEnv {
+/** The environment of a child: the parent's, plus the flag that keeps it from spawning children. */
+export function envForChild(): NodeJS.ProcessEnv {
 	return { ...process.env, PIKIT_SUBAGENT: "1" };
 }
 

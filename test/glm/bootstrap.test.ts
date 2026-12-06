@@ -83,6 +83,8 @@ test("compaction room: the kit's threshold only where the settings set no reserv
 });
 
 test("session start switches on the registered wanted tools and nothing else; a --tools flag, a child or setup off skips it", async () => {
+	// The harness is never a child: a worker's `npm test` inherits the flag, and this test sets it itself below.
+	delete process.env.PIKIT_SUBAGENT;
 	const calls: string[][] = [];
 	let active = ["read"];
 	const pi = { getAllTools: () => [{ name: "read" }, { name: "codemode" }, { name: "mcp__x__y" }], getActiveTools: () => active, setActiveTools: (names: string[]) => { calls.push(names); active = names; }, getSettings: () => ({}), setModel: async () => false } as unknown as ExtensionAPI;
