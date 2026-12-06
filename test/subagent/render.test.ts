@@ -172,7 +172,7 @@ test("pi's ToolExecutionComponent, a call aborted mid-run: the error text replac
 	const { component, screen, tick } = piRow(tool, args, "call-2");
 	try {
 		const running = child("explorer", "What is 2+2?", "running", 3_000);
-		running.lastCall = { name: "bash", summary: "bash echo hi", status: "running" };
+		running.lastCall = { toolCallId: "c1", name: "bash", summary: "bash echo hi", status: "running" };
 		component.updateResult({ content: [{ type: "text", text: "" }], details: { mode: "single", results: [running], isError: false }, isError: false }, true);
 		assert.ok(screen().some((line) => line.includes("bash echo hi")) && tick.timer, "the live view, ticking");
 

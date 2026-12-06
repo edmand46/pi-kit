@@ -13,6 +13,8 @@ import { summarizeCall } from "./task.ts";
 
 export type ChildStatus = "pending" | "running" | "completed" | "failed" | "aborted";
 export interface CallState {
+	/** pi's id of the call: `tool_execution_end` finds its call by it, whoever else is out. */
+	toolCallId: string;
 	name: string;
 	/** The tool's name and the argument that names its target, on one line. */
 	summary: string;
@@ -100,19 +102,21 @@ export function createRunningResult(
 /** One event of the child's stream into its result: messages, usage, the live tool calls. */
 export function applyEvent(result: SingleResult, event: JsonAgentSessionEvent): void {
 	if (event.type === "tool_execution_start") {
-		const call: CallState & { at?: number } = { name: event.toolName, summary: summarizeCall(event.toolName, event.args), status: "running", at: Date.now() };
+		const call: CallState & { at?: number } = { toolCallId: event.toolCallId, name: event.toolName, summary: summarizeCall(event.toolName, event.args), status: "running", at: Date.now() };
 		result.calls.push(call);
 		if (result.calls.length > MAX_CALLS) result.calls.shift();
 		result.lastCall = call;
 		return;
 	}
 	if (event.type === "tool_execution_end") {
-		const call = [...result.calls].reverse().find((candidate) => candidate.name === event.toolName && candidate.status === "running") as (CallState & { at?: number }) | undefined;
+		// By id: pi runs a message's calls in parallel and ends them in completion order, so two of one name may be out at once.
+		const call = result.calls.find((candidate) => candidate.toolCallId === event.toolCallId && candidate.status === "running") as (CallState & { at?: number }) | undefined;
 		if (call) {
 			call.status = event.isError ? "error" : "ok";
 			call.durationMs = Math.max(0, Date.now() - (call.at ?? Date.now()));
 			delete call.at;
-			result.lastCall = call;
+			// The row shows a call still out; a finished one only once nothing is.
+			if (result.lastCall === call) result.lastCall = [...result.calls].reverse().find((candidate) => candidate.status === "running") ?? call;
 		}
 		return;
 	}

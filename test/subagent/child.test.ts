@@ -45,3 +45,33 @@ test("applyEvent: messages and usage as before, plus the live tool calls with th
 	applyEvent(result, { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" } } as never);
 	assert.equal(result.messages.length, 1, "other events change nothing");
 });
+
+test("applyEvent: two calls of one name end by their id, not by the name; the row keeps the call still out", () => {
+	const result = createRunningResult("worker", "fix both");
+	applyEvent(result, { type: "tool_execution_start", toolCallId: "a", toolName: "edit", args: { path: "src/a.ts" } } as never);
+	applyEvent(result, { type: "tool_execution_start", toolCallId: "b", toolName: "edit", args: { path: "src/b.ts" } } as never);
+	assert.deepEqual(
+		result.calls.map((c) => c.summary),
+		["edit src/a.ts", "edit src/b.ts"],
+	);
+	// The first one out fails while the second is still running.
+	applyEvent(result, { type: "tool_execution_end", toolCallId: "a", toolName: "edit", result: { content: [] }, isError: true } as never);
+	assert.deepEqual(
+		result.calls.map((c) => c.status),
+		["error", "running"],
+		"the failure lands on a, not on the last edit started",
+	);
+	assert.equal(result.lastCall?.toolCallId, "b", "the row still shows the call that is out");
+	applyEvent(result, { type: "tool_execution_end", toolCallId: "b", toolName: "edit", result: { content: [] }, isError: false } as never);
+	assert.deepEqual(
+		result.calls.map((c) => c.status),
+		["error", "ok"],
+	);
+	assert.equal(result.lastCall?.toolCallId, "b", "nothing out: the last to finish stays on the row");
+	// An end for a call never seen — shifted out, or not ours — changes nothing.
+	applyEvent(result, { type: "tool_execution_end", toolCallId: "zzz", toolName: "edit", result: { content: [] }, isError: true } as never);
+	assert.deepEqual(
+		result.calls.map((c) => c.status),
+		["error", "ok"],
+	);
+});

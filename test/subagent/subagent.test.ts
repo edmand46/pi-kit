@@ -276,6 +276,12 @@ test("integration: while a child works every partial says running, none aborted;
 		assert.ok(seen.every((s) => !s.isError && s.error === undefined), "none is an error");
 		assert.equal(final.details.results[0].status, "completed");
 		assert.equal(final.details.isError, false);
+		// The join key of the report: pi's id of a call is the same in the stream's events and in the message's toolCall part.
+		const child = final.details.results[0];
+		const callIds = child.calls.map((c: { toolCallId: string }) => c.toolCallId);
+		const messageIds = child.messages.flatMap((m: any) => (m.role === "assistant" ? m.content.filter((p: any) => p.type === "toolCall").map((p: any) => p.id) : [])) as string[];
+		assert.ok(messageIds.length > 0, "the child made a call");
+		assert.ok(messageIds.every((id) => callIds.includes(id)), `every toolCall id in the messages is among the calls: ${messageIds.join(",")} vs ${callIds.join(",")}`);
 	} finally {
 		await close();
 	}
