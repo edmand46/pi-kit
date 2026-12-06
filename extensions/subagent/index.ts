@@ -953,20 +953,15 @@ function callHeader(args: Static<typeof SubagentParams>, theme: Theme): Text {
 	return new Text(text, 0, 0);
 }
 
-/** What the row knows between renders: the call's arguments and, once there is one, its result. */
+/** What the row keeps between renders: whether a result has arrived, and the live view's tick while it is partial. */
 interface RowState {
-	args?: Static<typeof SubagentParams>;
-	/** The live view's tick while the result is partial. */
+	hasResult?: boolean;
 	timer?: ReturnType<typeof setInterval>;
-	result?: AgentToolResult<SubagentDetails>;
-	expanded?: boolean;
-	context?: RowRenderContext;
 }
 /** The slice of pi's render context the row uses. */
 interface RowRenderContext {
 	state: RowState;
 	isPartial: boolean;
-	expanded: boolean;
 	invalidate: () => void;
 }
 function rowState(context: RowRenderContext): RowState {
@@ -1378,23 +1373,20 @@ export default function (pi: ExtensionAPI) {
 			}
 		},
 
-		// One row, drawn in one place: the call header, then the live view while the children work, then
-		// the report. The result render only stores its result, or the call and the result would stack.
+		// One row, drawn in one place. pi renders the call before the result in a pass, so the call shows
+		// the header only until a result arrives; the result then draws — the live view while the
+		// children work, then the report — on the very pass it arrives. `/export`, which renders the
+		// result alone, gets the report too.
 		renderCall(args, theme, context) {
-			const state = rowState(context);
-			state.args = args;
-			const component = state.result
-				? resultView(state.result, state.expanded ?? context.expanded, theme, state.context ?? context)
-				: callHeader(args, theme);
-			return { render: (width: number) => component.render(width), invalidate: () => {} };
+			const component = rowState(context).hasResult ? undefined : callHeader(args, theme);
+			return { render: (width: number) => component?.render(width) ?? [], invalidate: () => {} };
 		},
 
 		renderResult(result, { expanded }, theme, context) {
 			const state = rowState(context);
-			state.result = result as AgentToolResult<SubagentDetails>;
-			state.expanded = expanded;
-			state.context = context;
-			return { render: () => [] as string[], invalidate: () => {} };
+			state.hasResult = true;
+			const component = resultView(result as AgentToolResult<SubagentDetails>, expanded, theme, context);
+			return { render: (width: number) => component.render(width), invalidate: () => {} };
 		},
 	});
 }

@@ -1,19 +1,24 @@
 /**
- * The subagent tool's row: while the children work, a bar per child and the
- * overall share; once settled, the rows stay as a summary above the report.
+ * The subagent tool's row, in pi's order: within a pass the call region renders first, then the
+ * result region (`ToolExecutionComponent.updateDisplay`). The header stands alone until a result
+ * arrives; the result then draws — a bar per child and the overall share while the children work,
+ * the report with the rows kept once settled — on the very pass it arrives.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { fileURLToPath } from "node:url";
-import { createRunningResult, type SingleResult } from "../../extensions/subagent/child.ts";
-import { applyEvent } from "../../extensions/subagent/child.ts";
+import { applyEvent, createRunningResult, type SingleResult } from "../../extensions/subagent/child.ts";
 
 const EXTENSION = fileURLToPath(new URL("../../extensions/subagent/index.ts", import.meta.url));
 /** Colors as escape codes, as the real theme emits them; `plain` strips them. */
 const theme = { fg: (token: string, text: string) => `\x1b[${token.length}m${text}\x1b[0m`, bold: (text: string) => text };
 const plain = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd();
-/** The bar as drawn: filled blocks and dim blocks alike read as blocks once the colors are stripped. */
-const shape = (line: string): string => plain(line).replace(/[█]+/g, (m) => m).replace(/^(.)█+/, "$1");
+
+interface Tool {
+	renderCall(args: any, theme: any, context: any): { render(width: number): readonly string[] };
+	renderResult(result: any, options: any, theme: any, context: any): { render(width: number): readonly string[] };
+}
 
 function child(agent: string, task: string, status: SingleResult["status"], ago: number): SingleResult {
 	const result = createRunningResult(agent, task);
@@ -23,10 +28,10 @@ function child(agent: string, task: string, status: SingleResult["status"], ago:
 	return result;
 }
 
-async function loadTool(): Promise<any> {
-	let tool: unknown;
+async function loadTool(): Promise<Tool> {
+	let tool: Tool | undefined;
 	const pi = new Proxy({} as Record<string, unknown>, {
-		get: (_target, key: string) => (key === "registerTool" ? (definition: unknown) => (tool = definition) : () => () => {}),
+		get: (_target, key: string) => (key === "registerTool" ? (definition: Tool) => (tool = definition) : () => () => {}),
 	});
 	const module = await import(EXTENSION);
 	module.default(pi as never);
@@ -34,55 +39,102 @@ async function loadTool(): Promise<any> {
 	return tool;
 }
 
-test("the row: the call header alone, then the live view with a bar per child, then the report with the rows kept", async () => {
-	const tool = await loadTool();
-	const args = { tasks: [{ agent: "explorer", task: "Part 1 — architecture and layering of the engine, a long task text" }, { agent: "explorer", task: "Part 2" }] };
+/** The row's state across passes, as pi keeps it, and one pass: the call region, then the result region. */
+function row() {
 	const state: { timer?: ReturnType<typeof setInterval> } = {};
 	let invalidations = 0;
-	const context: { state: typeof state; isPartial: boolean; expanded: boolean; invalidate: () => void } = { state, isPartial: true, expanded: false, invalidate: () => void invalidations++ };
+	const context = { state, isPartial: true, expanded: false, invalidate: () => void invalidations++ };
+	const pass = (tool: Tool, args: unknown, result?: unknown, partial = true): string[] => {
+		context.isPartial = partial;
+		const call = tool.renderCall(args, theme, context).render(120);
+		const res = result ? tool.renderResult(result, { expanded: context.expanded }, theme, context).render(120) : [];
+		return [...call, ...res].map(plain).filter((line) => line.trim());
+	};
+	return { state, context, pass, invalidations: () => invalidations };
+}
+
+test("the row in pi's order: the header alone, the live view from the first partial, the report on the pass it arrives", async () => {
+	const tool = await loadTool();
+	const args = { tasks: [{ agent: "explorer", task: "Part 1 — architecture and layering of the engine, a long task text" }, { agent: "explorer", task: "Part 2" }] };
+	const { state, context, pass, invalidations } = row();
 	try {
 		// Before any result: the mode, the scope and the tasks, once.
-		const header = tool.renderCall(args, theme, context) as { render(width: number): readonly string[] };
-		const headerLines = header.render(120).map(plain);
-		assert.equal(headerLines.length, 3, "a title and the tasks, no more");
-		assert.match(headerLines[0], /^subagent parallel \(2 tasks\) \[user\]$/);
-		assert.equal(headerLines.filter((line) => line.includes("Part 1 — architecture")).length, 1);
+		const header = pass(tool, args);
+		assert.equal(header.length, 3, "a title and the tasks, no more");
+		assert.match(header[0], /^subagent parallel \(2 tasks\) \[user\]$/);
+		assert.equal(header.filter((line) => line.includes("Part 1 — architecture")).length, 1);
 
 		const running = child("solver", "### Task 2 — Rewrite the status line\n\nBody.", "running", 22_000);
 		applyEvent(running, { type: "tool_execution_start", toolCallId: "c1", toolName: "edit", args: { path: "src/b.ts" } } as never);
 		const results = [child("explorer", "### Task 1 — Map the modules", "completed", 60_000), running, child("worker", "Task 3 — Ship it", "pending", 0)];
-		const result = { content: [{ type: "text" as const, text: "" }], details: { mode: "parallel" as const, results, isError: false } };
+		const partial = { content: [{ type: "text" as const, text: "" }], details: { mode: "parallel" as const, results, isError: false } };
 
-		// The result render only stores; the call render draws, or the two would stack.
-		const stored = tool.renderResult(result, { expanded: false }, theme, context) as { render(width: number): readonly string[] };
-		assert.deepEqual(stored.render(120), [], "the result render adds no lines");
-		const live = tool.renderCall(args, theme, context) as { render(width: number): readonly string[] };
-		const lines = live.render(120).map(plain);
-		assert.equal(lines.filter((line) => line.includes("Part 1 — architecture")).length, 0, "the call header gives way to the live view");
-		assert.match(lines[0], /^subagent parallel ━{4}─{8} 33% · 1\/3 done · 1 running · /, "the overall bar sits in the header");
-		assert.equal(lines.length, 1 + results.length, "a header and a row per child");
-		assert.match(lines[1], /^━{8} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
-				const raw = live.render(120) as readonly string[];
+		// The first partial: the live view is on screen in the same pass, the header above it once more.
+		const first = pass(tool, args, partial);
+		assert.match(first[0], /^subagent parallel \(2 tasks\)/, "the header, for this one pass");
+		assert.ok(first.some((line) => /━{4}─{8} 33%/.test(line)), "and the live view under it, already");
+
+		const live = pass(tool, args, partial);
+		assert.equal(live.filter((line) => line.includes("Part 1 — architecture")).length, 0, "the call header gives way to the live view");
+		assert.match(live[0], /^subagent parallel ━{4}─{8} 33% · 1\/3 done · 1 running · /, "the overall bar sits in the header");
+		assert.equal(live.length, 1 + results.length, "a header and a row per child");
+		assert.match(live[1], /^━{8} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
+		const raw = tool.renderResult(partial, { expanded: false }, theme, context).render(120) as readonly string[];
 		assert.match(raw[0], / \x1b\[\d+m━{4}\x1b\[0m\x1b\[\d+m─{8}\x1b\[0m\x1b\[\d+m 33%/, "the share colored, the rest dim: a track");
-		assert.match(lines[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
-		assert.match(lines[3], /^─{8} ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
-		assert.ok(lines.every((line) => line.length <= 120), "no line wider than the terminal");
+		assert.match(live[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
+		assert.match(live[3], /^─{8} ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
+		assert.ok(live.every((line) => line.length <= 120), "no line wider than the terminal");
 		assert.ok(state.timer, "the view ticks while partial");
 
 		// A narrow terminal: the title and the activity give, the bar and the facts stay.
-		const narrow = (live.render(70) as readonly string[]).map(plain);
+		const narrow = tool.renderResult(partial, { expanded: false }, theme, context).render(70).map(plain);
 		assert.ok(narrow.every((line) => line.length <= 70), `every line fits 70 (${narrow.map((line) => line.length).join(",")})`);
 		assert.match(narrow[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2.*…\s*edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the bar and the facts stay");
 		assert.match(narrow[1], /^━{8} ✓ explorer\s+Task 1.*…\s*done\s+· \d+s$/, "so is a long title");
 
-		context.isPartial = false;
-		tool.renderResult(result, { expanded: false }, theme, context);
-		const settled = tool.renderCall(args, theme, context) as { render(width: number): readonly string[] };
-		const settledLines = settled.render(120).map(plain);
-		assert.ok(settledLines.some((line) => line.includes("Task 1 — Map the modules") && line.includes("done")), "the rows stay as a summary");
+		// Settled: the report on the pass it arrives, the rows kept as a summary; the tick stops.
+		const final = {
+			content: [{ type: "text" as const, text: "" }],
+			details: { mode: "parallel" as const, results: results.map((result) => ({ ...result, status: "completed" as const, endedAt: Date.now() })), isError: false },
+		};
+		const settled = pass(tool, args, final, false);
+		assert.match(settled[0], /^✓ parallel 3\/3 tasks$/, "the report's own header, right away");
+		assert.ok(settled.some((line) => line.includes("Task 1 — Map the modules") && line.includes("done")), "the rows stay as a summary");
 		assert.equal(state.timer, undefined, "the tick stops once settled");
-		assert.equal(invalidations, 0, "nothing to invalidate before the tick");
+		assert.equal(invalidations(), 0, "nothing to invalidate before the tick");
 	} finally {
 		if (state.timer) clearInterval(state.timer);
+	}
+});
+
+test("pi's ToolExecutionComponent: the live view from the first partial, the report right after the end — no Ctrl+O", async () => {
+	initTheme("dark");
+	const tool = await loadTool();
+	const args = { agent: "explorer", task: "What is 2+2?" };
+	const component = new ToolExecutionComponent("subagent", "call-1", args, {}, tool as never, { requestRender() {} } as never, process.cwd());
+	const screen = (): string[] => (component.render(120) as readonly string[]).map((line) => plain(line).trim()).filter(Boolean);
+	const tick = (component as unknown as { rendererState: { timer?: ReturnType<typeof setInterval> } }).rendererState;
+	try {
+		assert.deepEqual(screen(), ["subagent explorer [user]", "What is 2+2?"], "the header alone before any result");
+
+		const running = child("explorer", "What is 2+2?", "running", 3_000);
+		applyEvent(running, { type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "echo hi" } } as never);
+		const partial = { content: [{ type: "text" as const, text: "" }], details: { mode: "single" as const, results: [running], isError: false }, isError: false };
+		component.updateResult(partial, true);
+		const live = screen();
+		assert.ok(live.some((line) => line.includes("bash echo hi")), `the live view from the first partial: ${live.join(" | ")}`);
+		assert.ok(live.includes("subagent explorer [user]"), "the header above it, for this one pass");
+		component.updateResult(partial, true);
+		assert.ok(!screen().includes("subagent explorer [user]"), "the header gives way");
+
+		const done = child("explorer", "What is 2+2?", "completed", 3_000);
+		done.messages = [{ role: "assistant", content: [{ type: "text", text: "4" }], usage: {} } as never];
+		component.updateResult({ content: [{ type: "text", text: "4" }], details: { mode: "single", results: [done], isError: false }, isError: false, durationMs: 3000 });
+		const atEnd = screen();
+		assert.ok(atEnd.includes("4"), `the report on the pass the call ends: ${atEnd.join(" | ")}`);
+		assert.ok(!atEnd.some((line) => line.includes("running")), "nothing left saying running");
+		assert.equal(tick.timer, undefined, "the tick stops");
+	} finally {
+		if (tick.timer) clearInterval(tick.timer);
 	}
 });
