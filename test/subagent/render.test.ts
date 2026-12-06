@@ -100,7 +100,10 @@ test("the row in pi's order: the header alone, the live view from the first part
 		};
 		const settled = pass(tool, args, final, false);
 		assert.match(settled[0], /^✓ parallel 3\/3 tasks$/, "the report's own header, right away");
-		assert.ok(settled.some((line) => line.includes("Task 1 — Map the modules") && line.includes("done")), "the rows stay as a summary");
+		assert.match(settled[1], /^━{8} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· [\dms ]+$/, "the rows right under the header, as a summary");
+		assert.match(settled[3], /^━{8} ✓ worker\s+Task 3 — Ship it\s+done\s+· [\dms ]+$/);
+		const firstSection = settled.findIndex((line) => line.startsWith("───"));
+		assert.ok(firstSection > 3, `the sections follow the rows (${firstSection})`);
 		assert.equal(state.timer, undefined, "the tick stops once settled");
 		assert.equal(invalidations(), 0, "nothing to invalidate before the tick");
 	} finally {

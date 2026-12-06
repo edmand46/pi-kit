@@ -1209,31 +1209,34 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 			return container;
 		}
 
-		// Collapsed view
-		let text =
+		// Collapsed view: the header, the rows as a summary, then a section per step.
+		const head =
 			icon +
 			" " +
 			theme.fg("toolTitle", theme.bold("chain ")) +
 			theme.fg("accent", `${successCount}/${details.results.length} steps`);
+		const sections: string[] = [];
 		for (const r of details.results) {
 			const rIcon = resultIcon(r);
 			const displayItems = getDisplayItems(r.messages);
-			text += `\n\n${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ${rIcon}`;
+			let section = `${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ${rIcon}`;
 			if (displayItems.length === 0) {
 				const failed = isFailed(r);
 				const summary = failed ? getFailureSummary(r) : "(no output)";
-				text += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
+				section += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
 			} else {
-				text += `\n${renderDisplayItems(displayItems, 5)}`;
+				section += `\n${renderDisplayItems(displayItems, 5)}`;
 			}
+			sections.push(section);
 		}
 		const usageStr = formatUsageStats(aggregateUsage(details.results));
-		if (usageStr) text += `\n\n${theme.fg("dim", `Total: ${usageStr}`)}`;
-		text += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
-		if (!summaryRows) return new Text(text, 0, 0);
+		const tail = `${usageStr ? `\n\n${theme.fg("dim", `Total: ${usageStr}`)}` : ""}\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
+		if (!summaryRows) return new Text([head, ...sections].join("\n\n") + tail, 0, 0);
 		const withRows = new Container();
-		withRows.addChild(new Text(text, 0, 0));
+		withRows.addChild(new Text(head, 0, 0));
 		withRows.addChild(summaryRows);
+		withRows.addChild(new Spacer(1));
+		withRows.addChild(new Text(sections.join("\n\n") + tail, 0, 0));
 		return withRows;
 	}
 
@@ -1309,32 +1312,33 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 			return container;
 		}
 
-		// Collapsed view (or still running)
-		let text = `${icon} ${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`;
+		// Collapsed view, or still running: the header, the rows as a summary, then a section per child.
+		const head = `${icon} ${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`;
+		const sections: string[] = [];
 		for (const r of details.results) {
 			const rIcon = resultIcon(r);
 			const displayItems = getDisplayItems(r.messages);
-			text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}`;
+			let section = `${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}`;
 			if (displayItems.length === 0) {
 				const failed = isFailed(r);
 				let summary = "(no output)";
 				if (r.status === "pending") summary = "(pending...)";
 				else if (r.status === "running") summary = r.lastCall?.summary ?? "(running...)";
 				else if (failed) summary = getFailureSummary(r);
-				text += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
+				section += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
 			} else {
-				text += `\n${renderDisplayItems(displayItems, 5)}`;
+				section += `\n${renderDisplayItems(displayItems, 5)}`;
 			}
+			sections.push(section);
 		}
-		if (!isRunning) {
-			const usageStr = formatUsageStats(aggregateUsage(details.results));
-			if (usageStr) text += `\n\n${theme.fg("dim", `Total: ${usageStr}`)}`;
-		}
-		if (!expanded) text += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
-		if (!summaryRows) return new Text(text, 0, 0);
+		const usageStr = isRunning ? "" : formatUsageStats(aggregateUsage(details.results));
+		const tail = `${usageStr ? `\n\n${theme.fg("dim", `Total: ${usageStr}`)}` : ""}${expanded ? "" : `\n${theme.fg("muted", "(Ctrl+O to expand)")}`}`;
+		if (!summaryRows) return new Text([head, ...sections].join("\n\n") + tail, 0, 0);
 		const withRows = new Container();
-		withRows.addChild(new Text(text, 0, 0));
+		withRows.addChild(new Text(head, 0, 0));
 		withRows.addChild(summaryRows);
+		withRows.addChild(new Spacer(1));
+		withRows.addChild(new Text(sections.join("\n\n") + tail, 0, 0));
 		return withRows;
 	}
 
