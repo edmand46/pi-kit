@@ -38,6 +38,20 @@ in pi-kit (`demo.mjs`) makes a pretend run for poking: three dummy core terminal
 digest, a state file with a plan and children in every state, updated every few seconds, ended after
 the given seconds.
 
+## The graph tab
+
+Opened with `tab.new { mod: "pi-swarm", props: { tab: true } }`: cards 300×124 in the plan's
+dependency order, left to right when the panel is 720 px or wider, top to bottom below that; each
+card has the row's status ring (a spinning arc while working, `✓` once done), the agent's tile, the
+task, the agent · model · thinking line with a status word, what it is doing now, and the terminal,
+time, calls, tokens and cost; a running card is framed in the accent, a settled one is dimmed, a
+waiting one shows the rows it waits for. Edges are 2 px: bright while work flows along them, green
+dashed once both ends are done, dotted grey while the target waits, with arrowheads. The header
+counts running, done, queued and failed; `−`, `%`, `+`, `fit` control the zoom, as do the wheel
+(around the pointer), a drag on the background (pan) and `+`/`-`/`0`. A card's hover shows the
+whole task, its files and acceptance; its click peeks the child's terminal; right-click opens a
+menu: peek, keep as a pane on the right, kill (while running), open the graph in a tab.
+
 ## How it behaves
 
 The run shown is the focused terminal's run when it has one, else the newest live run, else the last
@@ -58,8 +72,12 @@ cubic curves painted with the GPUI `window.paint_path`; colors from `theme()`. C
 
 ## Watch out
 
-- `on_size_change` reports window pixels and nothing says the ratio: the sidebar copy learns it
-  from its block's known height in `layout()` and shares it through the module scope.
+- `on_size_change` reports window pixels and nothing says the ratio: only the sidebar copy learns
+  it (from its block's known height in `layout()`, within ×1..×4) and shares it through the module
+  scope; a tab copy takes that ratio. A copy that learned it from the wrong block drew its cards
+  at ×26.
+- Elements have no `shadow()`: it is a layout-node property in JSON only, and `herdr-app check`
+  does not catch it (it renders without a run).
 - The strip is its own render root; it needs `on_size_change` too, or it never learns it grew.
 - The GPUI `window` is a global from gpui-kit; do not import Herdr's `window()` under the same name.
 - Nothing shows until a run file exists: the panel says so in one line.

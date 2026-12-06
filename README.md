@@ -510,7 +510,9 @@ minutes — to poke at it without a model.
 npm run herdr:install   # copies the mod into ~/.config/herdr-app/mods and checks it
 ```
 
-![the sidebar widget](herdr/pi-swarm/preview.png)
+![the graph](herdr/pi-swarm/preview-graph.png)
+
+![the sidebar list](herdr/pi-swarm/preview.png)
 
 The same mod has a second shape: a section in the left sidebar, in the agents list's own language —
 a "Swarm" header line with the run's progress, its percentage and the spinner where the list has
@@ -524,10 +526,14 @@ That is how it is set up here — a block at the end of the sidebar's lists colu
 { "id": "swarm", "type": "block", "size": { "px": 34 }, "content": { "mod": "pi-swarm" } }
 ```
 
-Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel the first
-time it sees the folder; from then on the layout decides. Keys inside the panel: `j`/`k` select a
-card, `enter` peek it, `t` open in a tab. The graph's layout and status logic is pure (`graph.js`)
-and tested by pi-kit.
+The graph tab: the plan reads left to right by its dependencies (top to bottom in a narrow panel),
+each card shows the row's status ring, its agent, what it is doing, the terminal, time, calls and
+cost; a hover shows the whole task; the wheel zooms around the pointer, a drag on the background
+pans, `−`/`+`/`fit` reset the view; a card's click peeks its terminal, right-click opens a menu
+(peek, keep as a pane, kill). Keys: `j`/`k` select, `enter` peek, `t` open in a tab, `+`/`-`/`0`
+zoom. Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel the
+first time it sees the folder; from then on the layout decides. The graph's layout and status logic
+is pure (`graph.js`) and tested by pi-kit.
 
 ## Develop
 

@@ -21,8 +21,11 @@
   sidebar block the same mod is a section in the agents list's language — a "Swarm" header line
   with the run's progress, its percentage and the spinner, and the agents at work as rows like the
   list's; a row's click peeks that child's terminal at once, the header's opens the graph in a tab,
-  and the block resizes itself to its rows. The panel is the graph alone (the list view is gone),
-  and `npm run swarm:demo` makes a pretend run with dummy Herdr terminals to poke at it.
+  and the block resizes itself to its rows. The panel is the graph alone: cards of 300×124 in the
+  plan's order, status rings, agent tiles, status words, edges with arrowheads, a header of counts;
+  the wheel zooms around the pointer and a drag pans, with `−`/`+`/`fit`; a card's hover shows the
+  task and right-click a menu of peek, keep and kill. `npm run swarm:demo` makes a pretend run with
+  dummy Herdr terminals to poke at it.
 
 ## [1.4.0] - 2026-12-06
 

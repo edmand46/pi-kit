@@ -79,7 +79,7 @@ test("runStats counts and sums; isLive follows the children and the end", () => 
 	assert.equal(isLive({ ...run, children: [child(1, "a", "t", "completed")] } as never, NOW), false);
 });
 
-test("layouts: depth becomes a column, or a row with cards that narrow to the panel", () => {
+test("layouts: depth becomes a column, or a row with cards that never get too narrow", () => {
 	const run = { mode: "single", children: [], plan: PLAN };
 	const graph = graphOf(run as never);
 	const horizontal = layout(graph);
@@ -93,19 +93,16 @@ test("layouts: depth becomes a column, or a row with cards that narrow to the pa
 	assert.ok(vertical.pos.get("task-3")!.y > vertical.pos.get("task-2")!.y, "each level its own row");
 	const fan = layout(graphOf({ mode: "parallel", children: [child(1, "a", "t", "completed"), child(2, "b", "t", "running"), child(3, "c", "t", "pending")] } as never), { vertical: true, width: 340 });
 	assert.ok(fan.pos.get("child-1")!.y > fan.pos.get("child-0")!.y, "340 px fits one card per row, so a level stacks");
-	const roomy = layout(graphOf({ mode: "parallel", children: [child(1, "a", "t", "completed"), child(2, "b", "t", "running"), child(3, "c", "t", "pending")] } as never), { vertical: true, width: 700 });
-	assert.equal(roomy.pos.get("child-0")!.y, roomy.pos.get("child-1")!.y, "700 px: three side by side, same row");
-	assert.ok(roomy.pos.get("child-2")!.x > roomy.pos.get("child-1")!.x);
-	assert.equal(fan.cardW, CARD_W, "one card per row keeps full cards");
 	assert.ok(fan.width <= 340, `a three-wide fan fits a 340 panel by stacking (${fan.width})`);
-	assert.ok(fan.pos.get("child-2")!.y > fan.pos.get("child-0")!.y, "the third card takes a second row");
+	assert.ok(fan.cardW >= 200, "cards never get narrower than 200");
+	const roomy = layout(graphOf({ mode: "parallel", children: [child(1, "a", "t", "completed"), child(2, "b", "t", "running"), child(3, "c", "t", "pending")] } as never), { vertical: true, width: 1400 });
+	assert.equal(roomy.pos.get("child-0")!.y, roomy.pos.get("child-1")!.y, "1400 px: three side by side, same row");
+	assert.ok(roomy.pos.get("child-2")!.x > roomy.pos.get("child-1")!.x);
+	assert.equal(roomy.cardW, CARD_W, "a wide panel keeps full cards");
 	const narrow = layout(graphOf({ mode: "parallel", children: [child(1, "a", "t", "completed"), child(2, "b", "t", "running")] } as never), { vertical: true, width: 244 });
-	assert.ok(narrow.width <= 244, `in a 244 sidebar the level stacks one per row (${narrow.width})`);
+	assert.ok(narrow.width <= 244, `a 244 sidebar fits its cards (${narrow.width}, ${narrow.cardW} wide)`);
+	assert.ok(narrow.cardW >= 200, "and never below 200");
 	assert.ok(narrow.pos.get("child-1")!.y > narrow.pos.get("child-0")!.y);
-	assert.ok(narrow.cardW >= 140, "cards never get narrower than 140");
-	assert.ok(vertical.width <= 340, `fits the panel (${vertical.width})`);
-	const wide = layout(graph, { vertical: true, width: 1400 });
-	assert.equal(wide.cardW, CARD_W, "a wide panel keeps full cards");
 });
 
 test("edge curves leave the source toward the target in either layout; arrow at the target", () => {

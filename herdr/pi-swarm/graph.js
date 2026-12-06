@@ -4,12 +4,12 @@
 // each task shows the child that implements it. Without one, the children hang
 // under a root — a fan for `single` and `parallel`, a line for `chain`.
 
-export const CARD_W = 236;
-export const CARD_H = 108;
-const GAP_X = 48;
-const GAP_Y = 14;
+export const CARD_W = 300;
+export const CARD_H = 124;
+const GAP_X = 64;
+const GAP_Y = 18;
 const GAP_LEVEL = 44; // vertical: room between a level's cards and the next for the arrows
-const MIN_CARD_W = 140; // vertical: room between a level's cards and the next for the arrows
+const MIN_CARD_W = 200; // vertical: cards never get narrower, a level wraps instead
 export const PAD = 16;
 
 export function elapsed(ms, now = Date.now()) {
