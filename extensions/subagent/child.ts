@@ -66,7 +66,7 @@ export interface ProcessOutcome {
 	spawnError?: Error;
 }
 
-/** Usage as the result and the state file both carry it. */
+/** The child's usage, summed over its assistant messages; `contextTokens` is the last message's. */
 export type UsageStats = UsageState & { contextTokens: number };
 
 export function emptyUsage(): UsageStats {

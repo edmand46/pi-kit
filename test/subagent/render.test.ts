@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { fileURLToPath } from "node:url";
 import { applyEvent, createRunningResult, type SingleResult } from "../../extensions/subagent/child.ts";
 
@@ -89,7 +90,7 @@ test("the row in pi's order: the header alone, the live view from the first part
 		// A narrow terminal: the title and the activity give, the bar and the facts stay.
 		const narrow = tool.renderResult(partial, { expanded: false }, theme, context).render(70).map(plain);
 		assert.ok(narrow.every((line) => line.length <= 70), `every line fits 70 (${narrow.map((line) => line.length).join(",")})`);
-		assert.match(narrow[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2.*…\s*edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the bar and the facts stay");
+		assert.match(narrow[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2.*…\s+edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, a cell stays between it and the activity, the bar and the facts stay");
 		assert.match(narrow[1], /^━{8} ✓ explorer\s+Task 1.*…\s*done\s+· \d+s$/, "so is a long title");
 
 		// Settled: the report on the pass it arrives, the rows kept as a summary; the tick stops.
@@ -114,6 +115,22 @@ function piRow(tool: Tool, args: unknown, toolCallId: string) {
 	const tick = (component as unknown as { rendererState: { timer?: ReturnType<typeof setInterval> } }).rendererState;
 	return { component, screen, tick };
 }
+
+test("a wide glyph counts as two cells: a CJK or emoji title still fits the terminal", async () => {
+	const tool = await loadTool();
+	const { state, context, pass } = row();
+	try {
+		const wide = child("explorer", "日本語のタイトルです — очень длинный заголовок задачи 🚀🚀🚀", "running", 3_000);
+		applyEvent(wide, { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "src/日本/ファイル.ts" } } as never);
+		const partial = { content: [{ type: "text" as const, text: "" }], details: { mode: "single" as const, results: [wide], isError: false } };
+		pass(tool, { agent: "explorer", task: "x" }, partial);
+		const lines = tool.renderResult(partial, { expanded: false }, theme, context).render(80).map(plain);
+		assert.ok(lines.every((line) => visibleWidth(line) <= 80), `every line fits 80 cells (${lines.map(visibleWidth).join(",")})`);
+		assert.match(lines[1], /…/, "the title is cut");
+	} finally {
+		if (state.timer) clearInterval(state.timer);
+	}
+});
 
 test("pi's ToolExecutionComponent: the live view from the first partial, the report right after the end — no Ctrl+O", async () => {
 	initTheme("dark");

@@ -43,12 +43,12 @@ import {
 	type UsageRecord,
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
+import { type Component, Container, Markdown, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
 import { applyEvent, createRunningResult, emptyUsage, launchPiped, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
 import { taskRowOf } from "./task.ts";
-import { BAR_WIDTH, costText, elapsedText, overall, overallCells, type Row, rowsOf } from "./view.ts";
+import { ACTIVITY_WIDTH, BAR_WIDTH, costText, elapsedText, isFailed, overall, overallCells, type Row, rowsOf, TITLE_WIDTH } from "./view.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
@@ -153,7 +153,7 @@ function formatToolCall(
 	}
 }
 
-/** One child's outcome and live progress, as the renderer and the state file read it. */
+/** One child's outcome and live progress, as the renderer reads it. */
 export type { SingleResult } from "./child.ts";
 
 type ChildStatus = SingleResult["status"];
@@ -174,10 +174,6 @@ function getFinalOutput(messages: Message[]): string {
 		}
 	}
 	return "";
-}
-
-function isFailedResult(result: SingleResult): boolean {
-	return result.status === "failed" || result.status === "aborted";
 }
 
 function getFailureEvidence(result: SingleResult): string {
@@ -208,7 +204,7 @@ function getFailureSummary(result: SingleResult): string {
 }
 
 function getResultOutput(result: SingleResult): string {
-	return isFailedResult(result) ? getFailureEvidence(result) : getFinalOutput(result.messages) || "(no output)";
+	return isFailed(result) ? getFailureEvidence(result) : getFinalOutput(result.messages) || "(no output)";
 }
 
 function truncateParallelOutput(output: string): string {
@@ -376,7 +372,7 @@ export function specGate(agent: Pick<AgentConfig, "name" | "requires">, spec: st
 export function usageRecords(messages: Message[], note: string): UsageRecord[] {
 	const records = new Map<string, UsageRecord>();
 	for (const message of messages) {
-	if (message.role !== "assistant" || !message.usage) continue;
+		if (message.role !== "assistant" || !message.usage) continue;
 		const key = `${message.provider}/${message.model}`;
 		const record = records.get(key) ?? {
 			kind: "subagent",
@@ -594,19 +590,19 @@ async function executeDelegation(
 	pi: ExtensionAPI,
 ): Promise<AgentToolResult<SubagentDetails>> {
 	const startedAt = Date.now();
-		// The footer's status line while the children work: `subagent 2/4 done · 2 running`.
-		let lastStatus = "";
-		const onUpdate: typeof rawOnUpdate = (partial) => {
-			rawOnUpdate?.(partial);
-			if (!ctx.hasUI) return;
-			const share = overall(partial.details?.results ?? [], startedAt, Date.now());
-			const text = share.total ? `${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""}` : "";
-			if (text !== lastStatus) {
-				lastStatus = text;
-				ctx.ui.setStatus("subagent", text || undefined);
-			}
-		};
-					if (process.env.PIKIT_SUBAGENT) {
+	// The footer's status line while the children work: `subagent 2/4 done · 2 running`.
+	let lastStatus = "";
+	const onUpdate: typeof rawOnUpdate = (partial) => {
+		rawOnUpdate?.(partial);
+		if (!ctx.hasUI) return;
+		const share = overall(partial.details?.results ?? [], startedAt, Date.now());
+		const text = share.total ? `${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""}` : "";
+		if (text !== lastStatus) {
+			lastStatus = text;
+			ctx.ui.setStatus("subagent", text || undefined);
+		}
+	};
+	if (process.env.PIKIT_SUBAGENT) {
 			return {
 				content: [{ type: "text", text: "Subagents do not spawn subagents. Finish the task yourself and report what is missing in Notes." }],
 				details: { mode: "single", results: [], isError: true },
@@ -631,7 +627,7 @@ async function executeDelegation(
 
 		const makeDetails =
 			(mode: "single" | "parallel" | "chain", forceError = false) =>
-			(results: SingleResult[]): SubagentDetails => ({ mode, results, isError: forceError || results.some(isFailedResult) });
+			(results: SingleResult[]): SubagentDetails => ({ mode, results, isError: forceError || results.some(isFailed) });
 
 		if (modeCount !== 1) {
 			const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
@@ -740,7 +736,7 @@ async function executeDelegation(
 				);
 				results.push(result);
 
-				const isError = isFailedResult(result);
+				const isError = isFailed(result);
 				if (isError) {
 					const errorMsg = getResultOutput(result);
 					return {
@@ -828,11 +824,11 @@ async function executeDelegation(
 				return result;
 			});
 
-			const successCount = results.filter((r) => !isFailedResult(r)).length;
+			const successCount = results.filter((r) => !isFailed(r)).length;
 			const summaries = results.map((r) => {
 				const output = truncateParallelOutput(getResultOutput(r));
 				const status =
-					isFailedResult(r) && r.stopReason && r.stopReason !== "end"
+					isFailed(r) && r.stopReason && r.stopReason !== "end"
 						? `${r.status} (${r.stopReason})`
 						: r.status;
 				return `### [${r.agent}] ${status}\n\n${output}`;
@@ -860,7 +856,7 @@ async function executeDelegation(
 				makeDetails("single"),
 				{ spec: params.spec, onDone: recordChild },
 			);
-			const isError = isFailedResult(result);
+			const isError = isFailed(result);
 			if (isError) {
 				const errorMsg = getResultOutput(result);
 				return {
@@ -905,7 +901,7 @@ export function settleResult(result: AgentToolResult<SubagentDetails>): AgentToo
 			: child,
 	);
 	if (results.every((child, i) => child === details.results[i])) return result;
-	return { ...result, details: { ...details, results, isError: details.isError || results.some(isFailedResult) } };
+	return { ...result, details: { ...details, results, isError: details.isError || results.some(isFailed) } };
 }
 
 /** The call before any result: the mode, the scope and the tasks. */
@@ -997,17 +993,17 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 	// The bar as a thin rule: filled cells in the row's color, empty ones as a dim track.
 	const barText = (cells: string, color: string): string =>
 		cells.match(/[#>]+|\.+/g)?.map((run) => (run[0] === "." ? theme.fg("dim", "─".repeat(run.length)) : theme.fg(color as ThemeColor, "━".repeat(run.length)))).join("") ?? "";
-	/** `text` in exactly `width` cells: cut with an ellipsis, or padded. */
-	const fit = (text: string, width: number): string => (width <= 0 ? "" : text.length > width ? `${text.slice(0, width - 1)}…` : text.padEnd(width));
-	// bar · icon · agent (8) · title · activity · facts; the title and the activity share what is left.
+	/** `text` in exactly `width` cells, by display width: cut with an ellipsis, or padded. */
+	const fit = (text: string, width: number): string => truncateToWidth(text, width, "…", true);
+	// bar · icon · agent (8) · title · activity · facts; the title and the activity share what is left, a cell between them.
 	const rowLine = (row: Row, width: number): string => {
 		const facts = `${elapsedText(row.elapsedMs)}${row.calls ? ` · ${row.calls} calls` : ""}${row.cost ? ` · ${costText(row.cost)}` : ""}`;
 		const room = width - BAR_WIDTH - 2 - 8 - 1 - facts.length - 4;
-		const titleWidth = Math.min(44, Math.max(12, Math.floor(room / 2)));
-		const activityWidth = Math.min(44, Math.max(0, room - titleWidth - 1));
-		const activity = activityWidth >= 8 ? `${theme.fg("dim", fit(row.activity, activityWidth))} ` : "";
+		const titleWidth = Math.min(TITLE_WIDTH, Math.max(12, Math.floor(room / 2)));
+		const activityWidth = Math.min(ACTIVITY_WIDTH, Math.max(0, room - titleWidth - 1));
+		const activity = activityWidth >= 8 ? ` ${theme.fg("dim", fit(row.activity, activityWidth))}` : "";
 		return (
-			`${barText(row.cells, row.color)} ${theme.fg(row.color as ThemeColor, row.icon)} ${theme.fg("toolTitle", theme.bold(row.agent.padEnd(8)))} ${fit(row.title, titleWidth)}${activity}` +
+			`${barText(row.cells, row.color)} ${theme.fg(row.color as ThemeColor, row.icon)} ${theme.fg("toolTitle", theme.bold(row.agent.padEnd(8)))} ${fit(row.title, titleWidth)}${activity} ` +
 			theme.fg("dim", `· ${facts}`)
 		);
 	};
@@ -1049,13 +1045,13 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		if (child.status === "pending" || child.status === "running") {
 			return theme.fg("warning", "⏳");
 		}
-		if (isFailedResult(child)) return theme.fg("error", "✗");
+		if (isFailed(child)) return theme.fg("error", "✗");
 		return theme.fg("success", "✓");
 	};
 
 	if (details.mode === "single" && details.results.length === 1) {
 		const r = details.results[0];
-		const isError = isFailedResult(r);
+		const isError = isFailed(r);
 		const isRunning = r.status === "pending" || r.status === "running";
 		const icon = resultIcon(r);
 		const displayItems = getDisplayItems(r.messages);
@@ -1175,7 +1171,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 					),
 				);
 				container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
-				if (isFailedResult(r) && r.errorMessage)
+				if (isFailed(r) && r.errorMessage)
 					container.addChild(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
 				if (r.terminationSignal)
 					container.addChild(new Text(theme.fg("error", `Signal: ${r.terminationSignal}`), 0, 0));
@@ -1224,7 +1220,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 			const displayItems = getDisplayItems(r.messages);
 			text += `\n\n${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ${rIcon}`;
 			if (displayItems.length === 0) {
-				const failed = isFailedResult(r);
+				const failed = isFailed(r);
 				const summary = failed ? getFailureSummary(r) : "(no output)";
 				text += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
 			} else {
@@ -1245,7 +1241,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		const running = details.results.filter((result) => result.status === "running").length;
 		const pending = details.results.filter((result) => result.status === "pending").length;
 		const successCount = details.results.filter((result) => result.status === "completed").length;
-		const failCount = details.results.filter(isFailedResult).length;
+		const failCount = details.results.filter(isFailed).length;
 		const isRunning = running > 0 || pending > 0;
 		let icon = theme.fg("success", "✓");
 		if (isRunning) icon = theme.fg("warning", "⏳");
@@ -1275,7 +1271,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 					new Text(`${theme.fg("muted", "─── ") + theme.fg("accent", r.agent)} ${rIcon}`, 0, 0),
 				);
 				container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
-				if (isFailedResult(r) && r.errorMessage)
+				if (isFailed(r) && r.errorMessage)
 					container.addChild(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
 				if (r.terminationSignal)
 					container.addChild(new Text(theme.fg("error", `Signal: ${r.terminationSignal}`), 0, 0));
@@ -1320,7 +1316,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 			const displayItems = getDisplayItems(r.messages);
 			text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}`;
 			if (displayItems.length === 0) {
-				const failed = isFailedResult(r);
+				const failed = isFailed(r);
 				let summary = "(no output)";
 				if (r.status === "pending") summary = "(pending...)";
 				else if (r.status === "running") summary = r.lastCall?.summary ?? "(running...)";

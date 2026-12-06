@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRunningResult, type SingleResult } from "../../extensions/subagent/child.ts";
 import { applyEvent } from "../../extensions/subagent/child.ts";
-import { barCells, costText, elapsedText, finalTextOf, overall, overallCells, rowOf, rowsOf } from "../../extensions/subagent/view.ts";
+import { barCells, costText, elapsedText, overall, overallCells, rowOf, rowsOf } from "../../extensions/subagent/view.ts";
 
 function child(status: SingleResult["status"], ago: number, now: number): SingleResult {
 	const result = createRunningResult("explorer", "### Task 2 — Rewrite the status line\n\nBody.");
@@ -68,14 +68,4 @@ test("rowsOf: a running row shows its current call, a settled one its report or 
 	assert.equal(rows[3].activity, "exit 1");
 	assert.equal(rows[0].title, "Task 2 — Rewrite the status line", "a task's heading without its markup");
 	assert.equal(rowOf(running, now).cells.length, 8, "a short bar");
-});
-
-test("finalTextOf: the last assistant text that says something", () => {
-	const result = child("completed", 1000, 100_000);
-	const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-	applyEvent(result, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "first" }], usage } } as never);
-	applyEvent(result, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "" }], usage } } as never);
-	applyEvent(result, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "second" }], usage } } as never);
-	assert.equal(finalTextOf(result), "second");
-	assert.equal(finalTextOf(child("running", 1, 2)), "");
 });

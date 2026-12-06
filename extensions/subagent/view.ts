@@ -3,12 +3,14 @@
  * each with its own bar. Pure functions over the results, so the renderer
  * only colors what they return.
  */
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import type { SingleResult } from "./child.ts";
 
 export const BAR_WIDTH = 8;
 const OVERALL_WIDTH = 12;
-const TITLE_WIDTH = 44;
-const ACTIVITY_WIDTH = 44;
+/** The most a row's title, or its activity, takes; the row gives them what is left. */
+export const TITLE_WIDTH = 44;
+export const ACTIVITY_WIDTH = 44;
 
 /** The status colors, as pi theme names. */
 export type RowColor = "success" | "error" | "warning" | "accent" | "dim";
@@ -83,22 +85,7 @@ export function overall(results: SingleResult[], startedAt: number | undefined, 
 	};
 }
 
-const cut = (text: string, width: number): string => (text.length > width ? `${text.slice(0, width - 1)}…` : text);
-
-/** The child's last assistant text: how a finished child reports. */
-export function finalTextOf(result: SingleResult): string {
-	let last = "";
-	for (const message of result.messages) {
-		if (message.role !== "assistant") continue;
-		const text = message.content
-			.filter((part): part is { type: "text"; text: string } => part.type === "text")
-			.map((part) => part.text)
-			.join("\n")
-			.trim();
-		if (text) last = text;
-	}
-	return last;
-}
+const cut = (text: string, width: number): string => truncateToWidth(text, width, "…");
 
 export function rowOf(result: SingleResult, now: number): Row {
 	const failed = isFailed(result);
