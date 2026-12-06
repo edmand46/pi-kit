@@ -119,6 +119,9 @@ test("status lines report model, context, the modules, guard and activation; und
 	assert.equal(lines[8], "glm apply — settings.json lacks compaction.modelOverrides, httpIdleTimeoutMs, retry · glm reload");
 	const applied = statusLines({ pi: { getSettings: () => ({ ...recommendedSettings(model, DEFAULT_CONFIG) }) } as unknown as ExtensionAPI, config: structuredClone(DEFAULT_CONFIG), state }, ctx, "x");
 	assert.equal(applied[8], "glm apply · glm reload", "nothing pending once applied");
+	state.settingsWritten = ["retry.maxRetries"];
+	assert.equal(statusLines({ pi, config: structuredClone(DEFAULT_CONFIG), state }, ctx, "x")[8], "settings.json written at start (1 key) — /reload applies it · glm reload", "written this session, not yet reloaded");
+	state.settingsWritten = undefined;
 	const routed = statusLines({ pi, config: structuredClone(DEFAULT_CONFIG), state }, { ...ctx, model: virtual, modelRegistry: modelRegistry(model) }, "x");
 	assert.equal(routed[0], "glm · zai/glm-auto");
 	assert.equal(routed[2], "router glm-auto · low → glm-5.3-flash · high → glm-5.4 · summaries flash:low · last request none yet");

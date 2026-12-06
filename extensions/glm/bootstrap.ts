@@ -122,6 +122,9 @@ export async function applyBootstrap(pi: ExtensionAPI, ctx: { model: Model<any> 
 	if (!config.setup.model || !shouldSelectModel({ settings: pi.getSettings(), flags, router: config.router, model: ctx.model })) return notes;
 	const main = parseModelRef(config.router.main);
 	const virtual = main ? ctx.modelRegistry.find(main.provider, config.router.id) : undefined;
-	if (virtual && (await pi.setModel(virtual))) notes.push(`${virtual.provider}/${virtual.id} selected`);
+	if (virtual && (await pi.setModel(virtual))) {
+		runtime.state.startupModel = virtual;
+		notes.push(`${virtual.provider}/${virtual.id} selected`);
+	}
 	return notes;
 }

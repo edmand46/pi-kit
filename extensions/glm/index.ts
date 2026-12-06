@@ -8,6 +8,7 @@
  */
 import { getAgentDir, type ExtensionAPI, type SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { persistAtStart } from "./autopersist.ts";
 import { applyBootstrap, cliFlags, kitCompactThreshold, kitThinkingLevel, shouldCompact } from "./bootstrap.ts";
 import { loadConfig, type GlmConfig } from "./config.ts";
 import { pendingSettings, recommendedSettings, registerGlmCommand, reloadConfig } from "./command.ts";
@@ -31,12 +32,21 @@ export default function glm(pi: ExtensionAPI): void {
 	const runtime: GlmRuntime = { pi, config: loadConfig({ agentDir: getAgentDir() }), state: createState() };
 	const { state } = runtime;
 
-	// --- zero-config: tools, startup model, thinking level, compaction room ---
+	// --- zero-config: tools, startup model, thinking level, compaction room, the settings file ---
 
 	pi.on("session_start", async (event, ctx) => {
 		const notes = await applyBootstrap(pi, ctx, runtime, event.reason);
+		// Once, into a settings.json that has none of the recommended keys yet; the file is read again on /reload.
+		const written = persistAtStart(ctx, runtime, event.reason);
+		if (written) notes.push(written.note);
 		if (event.reason !== "startup" || !ctx.hasUI) return;
-		// One line at launch until `glm apply` has persisted the rest (timeouts, retries, compaction room).
+		if (written) {
+			ctx.ui.notify(`glm: ${written.note}`, written.level);
+			return;
+		}
+		// Written earlier in this session: the file is ahead of the effective settings until /reload.
+		if (runtime.state.settingsWritten) return;
+		// One line at launch while the file is kept by hand and lacks the rest (timeouts, retries, compaction room).
 		const pending = pendingSettings(ctx.model, runtime.config, pi.getSettings(), (ref) => ctx.modelRegistry.find(ref.provider, ref.id));
 		if (pending.length === 0) return;
 		const on = notes.length ? ` (${notes.join(", ")})` : " on";

@@ -2,7 +2,9 @@
  * A fresh machine: an agent directory with nothing but a Z.ai key, the kit
  * loaded as a package, no settings.json. The first request goes out on the
  * router's model with the kit's tools switched on, and nothing is written
- * behind the user's back. Needs `pi` on the PATH, like the subagent tests.
+ * into settings.json: a headless run has nowhere to report the write, so the
+ * kit writes only at a TUI start (see autopersist.test.ts). Needs `pi` on the
+ * PATH, like the subagent tests.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,7 +17,7 @@ import { startMockZai } from "./helpers/mock-zai-server.ts";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-test("fresh install: pi -e <package> with only an API key → glm-auto routed to the main model, the kit's tools on, no settings written", async () => {
+test("fresh install: pi -e <package> with only an API key → glm-auto routed to the main model, the kit's tools on, a headless run writes no settings", async () => {
 	const server = await startMockZai([{ text: "hi there" }]);
 	const agentDir = mkdtempSync(join(tmpdir(), "pi-fresh-"));
 	writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { zai: { baseUrl: `${server.url}/api/coding/paas/v4` } } }));
@@ -36,7 +38,7 @@ test("fresh install: pi -e <package> with only an API key → glm-auto routed to
 		assert.equal(server.requests[0].body.model, "glm-5.4", "glm-auto selected at start, routed to the main model");
 		const tools = (server.requests[0].body.tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name);
 		for (const name of ["read", "bash", "edit", "write", "grep", "find", "ls", "codemode", "subagent"]) assert.ok(tools.includes(name), `${name} declared to the model`);
-		assert.equal(existsSync(join(agentDir, "settings.json")), false, "the kit never writes settings on its own");
+		assert.equal(existsSync(join(agentDir, "settings.json")), false, "a headless run never writes settings");
 		const answer = out.join("").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; message?: { role: string; content?: Array<{ text?: string }> } }).find((event) => event.type === "message_end" && event.message?.role === "assistant");
 		assert.equal(answer?.message?.content?.[0]?.text, "hi there");
 	} finally {

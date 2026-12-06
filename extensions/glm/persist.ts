@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 export const SETTINGS_FILE_NAME = "settings.json";
 
-type Tree = Record<string, unknown>;
+export type Tree = Record<string, unknown>;
 
 export function isTree(value: unknown): value is Tree {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -21,6 +21,11 @@ export function diffKeys(current: unknown, recommended: unknown, prefix = ""): s
 		return Object.entries(recommended).flatMap(([key, value]) => diffKeys(current[key], value, prefix ? `${prefix}.${key}` : key));
 	}
 	return JSON.stringify(current) === JSON.stringify(recommended) ? [] : [prefix];
+}
+
+/** Whether `current` already holds any of `recommended`'s own top-level keys, aside from the ones named in `ignore`. */
+export function hasAnyKey(current: Tree, recommended: Tree, ignore: readonly string[] = []): boolean {
+	return Object.keys(recommended).some((key) => !ignore.includes(key) && Object.prototype.hasOwnProperty.call(current, key));
 }
 
 /** `recommended` over `current`: objects key by key, everything else replaced. */

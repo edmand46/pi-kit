@@ -54,15 +54,18 @@ checkout.
 
 ## Set up at start
 
-The kit sets itself up in two steps. From the first start the `glm` extension applies what it can at
-runtime, and steps aside wherever the command line or the settings already decided: `--model`,
-`--thinking` or `--tools`, a `defaultModel`, `modelThinkingLevels` or `compaction` reserve, or
-`setup` in `glm.json`. A subagent child is left alone.
+The kit sets itself up, and the second step is not yours to remember. From the first start the `glm`
+extension applies what it can at runtime, and steps aside wherever the command line or the settings
+already decided: `--model`, `--thinking` or `--tools`, a `defaultModel`, `modelThinkingLevels` or
+`compaction` reserve, or `setup` in `glm.json`. A subagent child is left alone.
 
-`/glm apply`, once, writes the rest into `~/.pi/agent/settings.json`. `/reload` picks it up; until
-then one line at launch says so.
+The rest it writes itself, once: at the first start in the TUI, into a `settings.json` that has none
+of the recommended keys yet, with one line in the transcript (`glm: settings.json: wrote … — /reload
+applies it`). The values apply on `/reload` or the next start. A file that already has some of them
+is yours to keep: the kit leaves it alone, and `/glm apply` writes the rest on demand.
+`setup.persist: false` in `glm.json` turns the write off; a headless `pi -p` never writes.
 
-| The kit does it at start | `/glm apply` writes it |
+| The kit does it at start | The first start writes it, once |
 | --- | --- |
 | `grep`, `find`, `ls` and `codemode` switched on | `defaultTools` with `+grep`, `+find`, `+ls`, `+codemode`, when the settings name none |
 | `zai/glm-auto` selected, thinking at `high` | `glm-auto` as pi's persisted default and the thinking level per model |
@@ -79,7 +82,7 @@ everything else.
 | Module | What it does |
 | --- | --- |
 | Router | One selectable model, `zai/glm-auto`, that picks a physical model per request — see [Routing](#routing) |
-| Setup | At session start: the kit's tools on, the router selected, its thinking level set, compaction when the room runs out — only where nothing else decided |
+| Setup | At session start: the kit's tools on, the router selected, its thinking level set, compaction when the room runs out, the recommended settings written once — only where nothing else decided |
 | Thinking guard | GLM-5.4 rejects `thinking: { type: "disabled" }`; the guard turns it back into `enabled` with `clear_thinking: false` before the request leaves |
 | Continue | A response cut by the output limit is resumed with a hidden instruction — *no apology, no recap, pick up mid-thought, break the rest into smaller pieces* — at most 3 times per run and only with 8192 tokens of output room left |
 | Microcompact | At 85% of pi's compaction threshold, text results of `read`, `bash`, `grep`, `find`, `ls`, `edit`, `write` and `powershell` older than the last 5 tool-call rounds are cleared in the session tree, through the same `context_edit` mechanism pi uses, so the full compaction stays out of the way. MCP tools and image results are never touched; nothing is cleared for less than 256 tokens. One dim line per clearing: `glm microcompact · pressure 87% · cleared 12 results · ~9k tokens` |
@@ -118,7 +121,8 @@ prompt-cache miss per turn, off by default. `contextWindow` and `maxTokens` are 
 `/glm` prints the model, context pressure, the router's lanes, counters and the config path, and
 names what `glm apply` still has to write. `/glm apply` sets the thinking level and writes the
 recommended settings into `settings.json` of the agent directory — a deep merge, every other key
-untouched. `/glm reload` re-reads `~/.pi/agent/glm.json`.
+untouched; the kit does the same by itself at the first start, so this is for a file it left alone,
+or a re-apply. `/glm reload` re-reads `~/.pi/agent/glm.json`.
 
 `setup.model` picks `glm-auto` only when nothing else did: no `--model`, no `defaultModel` or
 `defaultProvider` in the settings, and the model among `enabledModels` if there is a list.
@@ -160,7 +164,7 @@ The router reads its models and summary settings at request time; `enabled` and 
     "contextWindow": 1000000,
     "maxTokens": 131072
   },
-  "setup": { "enabled": true, "tools": ["grep", "find", "ls", "codemode"], "model": true, "thinking": true, "compact": true }
+  "setup": { "enabled": true, "tools": ["grep", "find", "ls", "codemode"], "model": true, "thinking": true, "compact": true, "persist": true }
 }
 ```
 

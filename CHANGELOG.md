@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.0] - 2026-12-06
+
+- **glm, no `/glm apply` needed.** At the first start in the TUI the kit writes the recommended settings
+  itself, once, into a `settings.json` that has none of them yet, and says so in one line; the values
+  apply on `/reload` or the next start. A file that already has some of them is left alone —
+  `/glm apply` stays for that and for a re-apply — and `setup.persist: false` turns the write off.
+  A headless `pi -p` never writes.
+
 ## [1.4.0] - 2026-12-06
 
 - **log-style, diffs.** An `edit` shows its diff under the row — line numbers, removed and added

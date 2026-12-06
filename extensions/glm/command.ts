@@ -58,7 +58,14 @@ export function statusLines(runtime: GlmRuntime, ctx: StatusContext, configFile:
 	lines.push(`guard ${onOff(config.guard.enabled)} — ${guard}`);
 	lines.push(`${model && isGlm(model, config) ? "active" : "inactive for this model"} · ${config.providers.join(", ")}${config.baseUrlHosts.length ? ` or hosts ${config.baseUrlHosts.join(", ")}` : ""} · ${configFile}`);
 	const pending = pendingSettings(model, config, runtime.pi.getSettings(), (ref) => ctx.modelRegistry.find(ref.provider, ref.id));
-	lines.push(pending.length ? `glm apply — settings.json lacks ${pending.join(", ")} · glm reload` : "glm apply · glm reload");
+	const written = state.settingsWritten ?? [];
+	lines.push(
+		pending.length === 0
+			? "glm apply · glm reload"
+			: written.length > 0
+				? `settings.json written at start (${written.length} ${written.length === 1 ? "key" : "keys"}) — /reload applies it · glm reload`
+				: `glm apply — settings.json lacks ${pending.join(", ")} · glm reload`,
+	);
 	return lines;
 }
 

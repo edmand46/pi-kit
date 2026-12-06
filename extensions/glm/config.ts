@@ -45,6 +45,8 @@ export type SetupConfig = {
 	thinking: boolean;
 	/** Compact at the end of a run past the kit's threshold (room for a full answer), when the settings give the model no compaction override. TUI only. */
 	compact: boolean;
+	/** Write the recommended settings into `settings.json` at session start, once — only while the file has none of them yet. TUI only; `/glm apply` does the same on demand. */
+	persist: boolean;
 };
 
 // A type alias, not an interface: mergeConfig's `section()` needs the implicit index signature.
@@ -129,7 +131,7 @@ export const DEFAULT_CONFIG: GlmConfig = {
 		contextWindow: 1_000_000,
 		maxTokens: 131_072,
 	},
-	setup: { enabled: true, tools: [...DEFAULT_SETUP_TOOLS], model: true, thinking: true, compact: true },
+	setup: { enabled: true, tools: [...DEFAULT_SETUP_TOOLS], model: true, thinking: true, compact: true, persist: true },
 };
 
 export interface LoadConfigOptions {
@@ -256,6 +258,7 @@ export function mergeConfig(base: GlmConfig, patch: unknown): GlmConfig {
 			model: bool(s.model, base.setup.model),
 			thinking: bool(s.thinking, base.setup.thinking),
 			compact: bool(s.compact, base.setup.compact),
+			persist: bool(s.persist, base.setup.persist),
 		})),
 	};
 }

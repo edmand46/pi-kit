@@ -21,6 +21,7 @@ test("invalid values fall back field by field", () => {
 		continue: { maxPerTurn: 0, minRoomTokens: -5, enabled: "yes" },
 		microcompact: { pressureRatio: 1.5, keepGroups: 2.7, compactableTools: [1, " read "] },
 		doomLoop: { threshold: "3" },
+		setup: { persist: "yes" },
 	});
 	assert.deepEqual(merged.providers, DEFAULT_CONFIG.providers);
 	assert.deepEqual(merged.baseUrlHosts, []);
@@ -29,4 +30,6 @@ test("invalid values fall back field by field", () => {
 	assert.equal(merged.microcompact.keepGroups, 2);
 	assert.deepEqual(merged.microcompact.compactableTools, ["read"]);
 	assert.deepEqual(merged.doomLoop, DEFAULT_CONFIG.doomLoop);
+	assert.deepEqual(merged.setup, DEFAULT_CONFIG.setup);
+	assert.equal(mergeConfig(DEFAULT_CONFIG, { setup: { persist: false } }).setup.persist, false);
 });

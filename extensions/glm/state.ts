@@ -60,6 +60,10 @@ export interface GlmState {
 	lastModel: { provider: string; id: string } | undefined;
 	/** Under a virtual selection, the id of the physical model pi routed the last request to. */
 	lastPhysical: string | undefined;
+	/** The model the kit selected at this session's start, when it did. */
+	startupModel: Model<any> | undefined;
+	/** Keys the kit wrote into settings.json at this session's start; the effective settings lag until `/reload`. */
+	settingsWritten: string[] | undefined;
 }
 
 export function createState(): GlmState {
@@ -79,6 +83,8 @@ export function createState(): GlmState {
 		lastGuard: undefined,
 		lastModel: undefined,
 		lastPhysical: undefined,
+		startupModel: undefined,
+		settingsWritten: undefined,
 	};
 }
 
