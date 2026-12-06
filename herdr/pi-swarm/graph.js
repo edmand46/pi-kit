@@ -9,6 +9,7 @@ export const CARD_H = 108;
 const GAP_X = 48;
 const GAP_Y = 14;
 const GAP_LEVEL = 44; // vertical: room between a level's cards and the next for the arrows
+const MIN_CARD_W = 140; // vertical: room between a level's cards and the next for the arrows
 export const PAD = 16;
 
 export function elapsed(ms, now = Date.now()) {
@@ -164,19 +165,25 @@ export function layout(graph, options = {}) {
   let height;
   let cardW = CARD_W;
   if (vertical) {
-    const widest = Math.max(1, ...order.map((d) => levels.get(d).length));
-    cardW = Math.max(120, Math.min(CARD_W, Math.floor((options.width - 2 * PAD - (widest - 1) * GAP_X) / widest)));
+    // Cards no narrower than MIN_CARD_W; a level with more cards than fit wraps into further rows.
+    const room = (options.width ?? CARD_W) - 2 * PAD;
+    const widestLevel = Math.max(1, ...order.map((d) => levels.get(d).length));
+    const lanes = Math.max(1, Math.min(widestLevel, Math.floor((room + GAP_X) / (MIN_CARD_W + GAP_X))));
+    cardW = Math.max(MIN_CARD_W, Math.min(CARD_W, Math.floor((room - (lanes - 1) * GAP_X) / lanes)));
     let y = PAD;
+    let widest = 1;
     for (const d of order) {
-      let x = PAD;
-      for (const node of levels.get(d)) {
-        pos.set(node.id, { x, y });
-        x += cardW + GAP_X;
-      }
-      y += CARD_H + GAP_LEVEL;
+      const list = levels.get(d);
+      widest = Math.max(widest, Math.min(lanes, list.length));
+      list.forEach((node, index) => {
+        const row = Math.floor(index / lanes);
+        const column = index % lanes;
+        pos.set(node.id, { x: PAD + column * (cardW + GAP_X), y: y + row * (CARD_H + GAP_Y) });
+      });
+      y += Math.ceil(list.length / lanes) * (CARD_H + GAP_Y) - GAP_Y + GAP_LEVEL;
     }
     height = y - GAP_LEVEL + PAD;
-    width = Math.max(1, ...order.map((d) => PAD + levels.get(d).length * cardW + (levels.get(d).length - 1) * GAP_X + PAD));
+    width = PAD + widest * cardW + (widest - 1) * GAP_X + PAD;
   } else {
     let nextX = PAD;
     let maxBottom = PAD;

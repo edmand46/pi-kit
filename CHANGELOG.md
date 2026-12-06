@@ -17,9 +17,9 @@
 - **pi-swarm, a mod for the Herdr desktop app.** A run as a live graph: the plan's tasks and the
   agents on them, or an ad-hoc call's children, as cards joined by their dependencies, with a legend
   of edge states; click a card to peek at the child's terminal, right-click to keep it as a pane.
-  `npm run herdr:install` installs it. Its layout and status logic is pure and tested. As a
-  floating block the same mod is a chip that shows only while a run is live (a drawer on hover, the
-  graph in a tab on click).
+  `npm run herdr:install` installs it. Its layout and status logic is pure and tested. In a 32 px
+  sidebar block the same mod is a strip — the live counts while a run is going, `swarm · idle`
+  otherwise — that grows into the panel in place on a click; as a floating block it is a chip.
 
 ## [1.4.0] - 2026-12-06
 

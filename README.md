@@ -508,19 +508,19 @@ pane. It reads `~/.pi/agent/subagents/*.json` and nothing else.
 npm run herdr:install   # copies the mod into ~/.config/herdr-app/mods and checks it
 ```
 
-The same mod has a second shape: as a floating block it draws a chip — `swarm · 2 working · 2/4 ·
-1m 23s` — only while a run is live, with a drawer of the run's rows on hover; a click opens the full
-graph in a tab. That is how it is set up here: a `floating` entry on the work column, and no panel
-in the layout:
+The same mod has a second shape: a 32 px strip in the left sidebar — `swarm · 2 working · 2/4 ·
+1m 23s` while a run is live, a dim `swarm · idle` otherwise. A click grows the strip in place into
+the panel (`layout.resize`), a second click collapses it; `open ↗` moves the graph into a tab of
+its own. That is how it is set up here — a block at the end of the sidebar's lists column:
 
 ```json
-"floating": [ { "id": "swarm-chip", "content": { "mod": "pi-swarm" }, "edge": "bottom", "align": "end", "peek": 210 } ]
+{ "id": "swarm", "type": "block", "size": { "px": 32 }, "content": { "mod": "pi-swarm" } }
 ```
 
-Without that entry Herdr docks the mod as a panel on the right the first time it sees the folder;
-from then on the layout decides. Keys inside the panel: `g` graph or list, `j`/`k` select, `enter`
-peek, `t` open in a tab. The graph's layout and status logic is pure (`graph.js`) and tested by
-pi-kit.
+Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel on the right
+the first time it sees the folder; from then on the layout decides. Keys inside the panel: `g` graph
+or list, `j`/`k` select, `enter` peek, `t` open in a tab. The graph's layout and status logic is
+pure (`graph.js`) and tested by pi-kit.
 
 ## Develop
 

@@ -21,13 +21,14 @@ terminal.
 - **Layout.** Wide panels read left to right (depth becomes a column); a sidebar reads top to bottom
   and narrows the cards so a level fits. A panel under 220 px wide shows the list instead.
 
-## The chip
+## The strip
 
-As a floating block the mod draws only a chip while a run is live — `◐ swarm · 2 working · 2/4 ·
-1m 23s` — bottom right over the terminals, nothing when no run is going; a hover slides out a
-drawer listing the run's rows, a click opens the full graph in a tab. Set it up with a `floating`
-entry on the work column (`edge: bottom`, `align: end`, `peek: 210`); the panel shape is the same
-mod docked as a block.
+In the left sidebar, as a 32 px block under the agents list, the mod is one line: `◐ swarm · 2
+working · 2/4 · 1m 23s` while a run is live, a dim `swarm · idle` otherwise. A click grows the
+block in place to 320 px — the panel, with the graph stacked one card per row — and `▾` collapses it
+again; `↗` opens the graph in a tab. Set it up with a block `{ "id": "swarm", "type": "block",
+"size": { "px": 32 }, "content": { "mod": "pi-swarm" } }` at the end of the sidebar's lists column.
+As a floating block the same mod is only a chip (a drawer on hover).
 
 ## How it behaves
 
@@ -49,7 +50,9 @@ cubic curves painted with the GPUI `window.paint_path`; colors from `theme()`. C
 
 ## Watch out
 
-- `on_size_change` reports window pixels; divide by `settings().zoom` before mixing with layout px.
+- `on_size_change` reports window pixels and nothing says the ratio: the sidebar copy learns it
+  from its block's known height in `layout()` and shares it through the module scope.
+- The strip is its own render root; it needs `on_size_change` too, or it never learns it grew.
 - The GPUI `window` is a global from gpui-kit; do not import Herdr's `window()` under the same name.
 - Nothing shows until a run file exists: the panel says so in one line.
 

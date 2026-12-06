@@ -6,17 +6,37 @@
 // except through Herdr's own peek, keep and focus commands.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, focused, home, nextCommand, placement, readTextFile, run, settings, theme, watchFolder } from "herdr";
+import { checking, focused, home, layout as herdrLayout, nextCommand, placement, props, readTextFile, run, settings, theme, watchFolder } from "herdr";
 import * as fs from "fs/promises";
 import { PAD, activityOf, edgeCurve, elapsed, factsOf, graphOf, isLive, layout, runStats, statusView } from "./graph.js";
 
 const ASSET = "mods/pi-swarm";
+/** The sidebar block this mod expands in place; see the layout's `swarm` block. */
+const BLOCK_ID = "swarm";
+const EXPANDED_PX = 320;
+const CHIP_PX = 32;
 const LIST_BELOW = 220; // a panel narrower than this draws the list, whatever the view
 const WIDE = 640; // from this width the graph reads left to right; below it, top to bottom
 const MIN_ZOOM = 0.62;
 
 function sleep(cx, ms) {
   return new Promise((resolve) => cx.timer.after(ms, () => resolve()));
+}
+
+/**
+ * Window pixels per layout pixel. `on_size_change` reports window pixels and
+ * nothing says the ratio, so the sidebar copy learns it from its block's known
+ * height in the layout; the module scope shares it with every copy.
+ */
+let scale = 0;
+function findBlock(node, id) {
+  if (!node || typeof node !== "object") return null;
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const found = findBlock(child, id);
+    if (found) return found;
+  }
+  return null;
 }
 
 /** The GPUI window (gpui-kit's global), for painting paths; absent during `herdr-app check`. */
@@ -140,7 +160,13 @@ export default class PiSwarm extends View {
   }
 
   openTab() {
-    run("tab.new", { mod: "pi-swarm", name: "Swarm", focus: true });
+    run("tab.new", { mod: "pi-swarm", name: "Swarm", props: { tab: true }, focus: true });
+  }
+
+  /** In the sidebar: the strip grows into the panel and back, in place. */
+  toggleSize() {
+    if (this.size.height >= EXPANDED_PX / 2) run("layout.resize", { id: BLOCK_ID, px: CHIP_PX });
+    else run("layout.resize", { id: BLOCK_ID, px: EXPANDED_PX });
   }
 
   focusParent() {
@@ -279,11 +305,35 @@ export default class PiSwarm extends View {
     return h_flex().items_end().children(drawer ? [drawer, chip] : [chip]);
   }
 
+  /**
+   * The sidebar strip, 32 px: one line, `swarm · idle` when nothing runs and
+   * the live counts when something does; a click grows the block into the
+   * panel in place.
+   */
+  renderStrip(c, now) {
+    const live = isLive(this.run, now);
+    const stats = this.run ? runStats(this.run, now) : null;
+    const text = live && stats
+      ? `swarm · ${stats.working} working · ${stats.done + stats.failed}/${this.run.children.length} · ${elapsed(now - this.run.startedAt, now)}`
+      : this.run && this.run.endedAt
+        ? `swarm · last run ${elapsed(this.run.endedAt - this.run.startedAt, now)} · ${stats.done + stats.failed}/${this.run.children.length}`
+        : "swarm · idle";
+    return h_flex().id("strip").size_full().px(10).gap(7).items_center().cursor_pointer()
+      .hover((s) => s.bg(c.hover))
+      .on_click(() => this.toggleSize())
+      // The strip is its own root: it must hear the block grow, or it would never become the panel.
+      .on_size_change((size, cx) => this.noteSize(size, cx))
+      .child(this.glyph(live ? "running" : "pending", 13, live ? c.accent : c.idle, c.accent))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(live ? c.foreground : c.muted).whitespace_nowrap().child(text))
+      .child(div().flex_none().text_size(11).text_color(c.dim).child("▸"));
+  }
+
   render(cx) {
     const c = theme();
     const now = Date.now();
     const place = placement();
     if (place) return this.renderChip(c, now, place) ?? div();
+    if (this.size.height > 0 && this.size.height < 64) return this.renderStrip(c, now);
     const run = this.run;
     const narrow = this.size.width < LIST_BELOW;
     const graph = narrow || this.view === "list" ? false : true;
@@ -295,7 +345,7 @@ export default class PiSwarm extends View {
       h_flex().gap(8).items_center()
         .child(this.glyph(live ? "running" : run ? (stats.failed ? "failed" : "done") : "pending", 13, live ? c.accent : c.idle, c.accent))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_weight(600).text_color(c.foreground).whitespace_nowrap()
-          .child(run ? `${run.mode} run · ${run.runId.slice(0, 6)}${run.plan ? ` · ${run.plan.title}` : ""}` : "pi swarm"))
+          .child(run ? (this.size.width < 320 ? run.plan?.title ?? `${run.mode} run` : `${run.mode} run · ${run.runId.slice(0, 6)}${run.plan ? ` · ${run.plan.title}` : ""}`) : "pi swarm"))
         .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap()
           .child(run ? (run.endedAt ? elapsed(run.endedAt - run.startedAt, now) : live ? elapsed(now - run.startedAt, now) : "") : "")),
     ];
@@ -320,12 +370,15 @@ export default class PiSwarm extends View {
     }
     const header = v_flex().p(10).pb(6).gap(3).children(headerChildren);
 
+    const inTab = props()?.tab === true;
+    const narrowTools = this.size.width < 320; // a sidebar: the view switch and the collapse, nothing more
     const toolbar = h_flex().px(10).pb(6).gap(6)
       .child(this.chip(c, "graph", graph, "graph", "toggle-view"))
       .child(this.chip(c, "list", !graph, "list", "toggle-view"))
       .child(div().flex_1())
-      .when(Boolean(run?.parentTerminal), (el) => el.child(this.chip(c, "parent", false, "parent", "focus-parent", () => this.focusParent())))
-      .child(this.chip(c, "tab", false, "open ↗", "open-tab", () => this.openTab()));
+      .when(Boolean(run?.parentTerminal) && !narrowTools, (el) => el.child(this.chip(c, "parent", false, "parent", "focus-parent", () => this.focusParent())))
+      .when(inTab, (el) => el.child(div()))
+      .when(!inTab, (el) => el.child(this.chip(c, "tab", false, narrowTools ? "↗" : "open ↗", "open-tab", () => this.openTab())).child(this.chip(c, "collapse", false, narrowTools ? "▾" : "▾ collapse", "collapse", () => this.toggleSize())));
 
     const body = !run
       ? v_flex().size_full().items_center().justify_center().p(16).gap(6)
@@ -341,8 +394,7 @@ export default class PiSwarm extends View {
           .child(this.swatch(c, c.border, 1.5, null, "needs"))
           .child(this.swatch(c, c.done, 1.5, [6, 6], "done"))
           .child(this.swatch(c, c.idle, 1.5, [2, 6], "waiting"))
-          .child(div().flex_1())
-          .child(div().text_color(c.dim).child("click: peek · right-click: keep"))
+          .when(this.size.width >= 320, (el) => el.child(div().flex_1()).child(div().text_color(c.dim).child("click: peek · right-click: keep")))
       : null;
 
     return v_flex().id("root").size_full().bg(c.chrome).text_size(12).track_focus(this.h)
@@ -356,13 +408,18 @@ export default class PiSwarm extends View {
         else return;
         cx.notify();
       })
-      .on_size_change((size, cx) => {
-        // Sizes arrive in window pixels; the layout is written in logical ones.
-        const zoom = settings().zoom || 1;
-        this.size = { width: size.width / zoom, height: size.height / zoom };
-        cx.notify();
-      })
+      .on_size_change((size, cx) => this.noteSize(size, cx))
       .children([header, toolbar, div().flex_1().min_h(0).child(body), legend].filter(Boolean));
+  }
+
+  /** Sizes arrive in window pixels; the layout is written in logical ones. */
+  noteSize(size, cx) {
+    const block = findBlock(herdrLayout(), BLOCK_ID);
+    const known = block?.size?.px;
+    if (typeof known === "number" && known > 0 && size.height > 0) scale = size.height / known;
+    const s = scale || (typeof window !== "undefined" && window.platform === "macos" ? 2 : 1);
+    this.size = { width: size.width / s, height: size.height / s };
+    cx.notify();
   }
 
   chip(c, id, on, label, command, action) {
