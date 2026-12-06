@@ -1134,103 +1134,70 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		return total;
 	};
 
-	if (details.mode === "chain") {
-		const successCount = details.results.filter((result) => result.status === "completed").length;
-		const hasActive = details.results.some(
-			(result) => result.status === "pending" || result.status === "running",
-		);
-		let icon = theme.fg("error", "✗");
-		if (hasActive) icon = theme.fg("warning", "⏳");
-		else if (successCount === details.results.length) icon = theme.fg("success", "✓");
+	/** A child's heading in a report: `─── Step 2: worker ✗` in a chain, `─── worker ✗` in parallel. */
+	const sectionTitle = (r: SingleResult): string =>
+		`${theme.fg("muted", details.mode === "chain" ? `─── Step ${r.step}: ` : "─── ")}${theme.fg("accent", r.agent)} ${resultIcon(r)}`;
 
-		if (expanded) {
-			const container = new Container();
-			container.addChild(
-				new Text(
-					icon +
-						" " +
-						theme.fg("toolTitle", theme.bold("chain ")) +
-						theme.fg("accent", `${successCount}/${details.results.length} steps`),
-					0,
-					0,
-				),
-			);
-			if (summaryRows) container.addChild(summaryRows);
-
-			for (const r of details.results) {
-				const rIcon = resultIcon(r);
-				const displayItems = getDisplayItems(r.messages);
-				const finalOutput = getFinalOutput(r.messages);
-
-				container.addChild(new Spacer(1));
-				container.addChild(
-					new Text(
-						`${theme.fg("muted", `─── Step ${r.step}: `) + theme.fg("accent", r.agent)} ${rIcon}`,
-						0,
-						0,
-					),
-				);
-				container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
-				if (isFailed(r) && r.errorMessage)
-					container.addChild(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
-				if (r.terminationSignal)
-					container.addChild(new Text(theme.fg("error", `Signal: ${r.terminationSignal}`), 0, 0));
-				if (r.stderr.trim())
-					container.addChild(new Text(theme.fg("error", `stderr: ${r.stderr.trim()}`), 0, 0));
-
-				// Show tool calls
-				for (const item of displayItems) {
-					if (item.type === "toolCall") {
-						container.addChild(
-							new Text(
-								theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)),
-								0,
-								0,
-							),
-						);
-					}
-				}
-
-				// Show final output as markdown
-				if (finalOutput) {
-					container.addChild(new Spacer(1));
-					container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
-				}
-
-				const stepUsage = formatUsageStats(r.usage, r.model);
-				if (stepUsage) container.addChild(new Text(theme.fg("dim", stepUsage), 0, 0));
-			}
-
-			const usageStr = formatUsageStats(aggregateUsage(details.results));
-			if (usageStr) {
-				container.addChild(new Spacer(1));
-				container.addChild(new Text(theme.fg("dim", `Total: ${usageStr}`), 0, 0));
-			}
-			return container;
+	/** One child's section, expanded: its task, how it failed, its tool calls, its report, its usage. */
+	const childSection = (r: SingleResult): Component[] => {
+		const section: Component[] = [new Text(sectionTitle(r), 0, 0), new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0)];
+		if (isFailed(r) && r.errorMessage) section.push(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
+		if (r.terminationSignal) section.push(new Text(theme.fg("error", `Signal: ${r.terminationSignal}`), 0, 0));
+		if (r.stderr.trim()) section.push(new Text(theme.fg("error", `stderr: ${r.stderr.trim()}`), 0, 0));
+		for (const item of getDisplayItems(r.messages)) {
+			if (item.type === "toolCall") section.push(new Text(theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)), 0, 0));
 		}
+		const finalOutput = getFinalOutput(r.messages);
+		if (finalOutput) {
+			section.push(new Spacer(1));
+			section.push(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
+		}
+		const usage = formatUsageStats(r.usage, r.model);
+		if (usage) section.push(new Text(theme.fg("dim", usage), 0, 0));
+		return section;
+	};
 
-		// Collapsed view: the header, the rows as a summary, then a section per step.
-		const head =
-			icon +
-			" " +
-			theme.fg("toolTitle", theme.bold("chain ")) +
-			theme.fg("accent", `${successCount}/${details.results.length} steps`);
-		const sections: string[] = [];
+	/** One child's section, collapsed: its heading and, in a word, how it ended — or its last items. */
+	const collapsedSection = (r: SingleResult): string => {
+		const displayItems = getDisplayItems(r.messages);
+		if (displayItems.length > 0) return `${sectionTitle(r)}\n${renderDisplayItems(displayItems, 5)}`;
+		const failed = isFailed(r);
+		let summary = "(no output)";
+		if (r.status === "pending") summary = "(pending...)";
+		else if (r.status === "running") summary = r.lastCall?.summary ?? "(running...)";
+		else if (failed) summary = getFailureSummary(r);
+		return `${sectionTitle(r)}\n${theme.fg(failed ? "error" : "muted", summary)}`;
+	};
+
+	/** The total; none while a child is still out. */
+	const totalLine = (): string => {
+		const out = details.results.some((r) => r.status === "running" || r.status === "pending");
+		const usageStr = out ? "" : formatUsageStats(aggregateUsage(details.results));
+		return usageStr ? theme.fg("dim", `Total: ${usageStr}`) : "";
+	};
+
+	/** The report, expanded: the header, the rows, then a section per child after a gap, then the total. */
+	const expandedReport = (head: string): Component => {
+		const container = new Container();
+		container.addChild(new Text(head, 0, 0));
+		if (summaryRows) container.addChild(summaryRows);
 		for (const r of details.results) {
-			const rIcon = resultIcon(r);
-			const displayItems = getDisplayItems(r.messages);
-			let section = `${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ${rIcon}`;
-			if (displayItems.length === 0) {
-				const failed = isFailed(r);
-				const summary = failed ? getFailureSummary(r) : "(no output)";
-				section += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
-			} else {
-				section += `\n${renderDisplayItems(displayItems, 5)}`;
-			}
-			sections.push(section);
+			container.addChild(new Spacer(1));
+			for (const part of childSection(r)) container.addChild(part);
 		}
-		const usageStr = formatUsageStats(aggregateUsage(details.results));
-		const tail = `${usageStr ? `\n\n${theme.fg("dim", `Total: ${usageStr}`)}` : ""}\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
+		const total = totalLine();
+		if (total) {
+			container.addChild(new Spacer(1));
+			container.addChild(new Text(total, 0, 0));
+		}
+		return container;
+	};
+
+	/** The report, collapsed: the header, the rows, a gap, a section per child in a word, the total, then `hint`. */
+	const collapsedReport = (head: string, hint: string): Component => {
+		const sections = details.results.map(collapsedSection);
+		const total = totalLine();
+		const tail = `${total ? `\n\n${total}` : ""}${hint}`;
 		if (!summaryRows) return new Text([head, ...sections].join("\n\n") + tail, 0, 0);
 		const withRows = new Container();
 		withRows.addChild(new Text(head, 0, 0));
@@ -1238,6 +1205,16 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		withRows.addChild(new Spacer(1));
 		withRows.addChild(new Text(sections.join("\n\n") + tail, 0, 0));
 		return withRows;
+	};
+
+	if (details.mode === "chain") {
+		const successCount = details.results.filter((result) => result.status === "completed").length;
+		const hasActive = details.results.some((result) => result.status === "pending" || result.status === "running");
+		let icon = theme.fg("error", "✗");
+		if (hasActive) icon = theme.fg("warning", "⏳");
+		else if (successCount === details.results.length) icon = theme.fg("success", "✓");
+		const head = `${icon} ${theme.fg("toolTitle", theme.bold("chain "))}${theme.fg("accent", `${successCount}/${details.results.length} steps`)}`;
+		return expanded ? expandedReport(head) : collapsedReport(head, `\n${theme.fg("muted", "(Ctrl+O to expand)")}`);
 	}
 
 	if (details.mode === "parallel") {
@@ -1253,93 +1230,10 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 			? `${successCount + failCount}/${details.results.length} done, ${running} running, ${pending} pending`
 			: `${successCount}/${details.results.length} tasks`;
 
-		if (expanded && !isRunning) {
-			const container = new Container();
-			container.addChild(
-				new Text(
-					`${icon} ${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`,
-					0,
-					0,
-				),
-			);
-			if (summaryRows) container.addChild(summaryRows);
-
-			for (const r of details.results) {
-				const rIcon = resultIcon(r);
-				const displayItems = getDisplayItems(r.messages);
-				const finalOutput = getFinalOutput(r.messages);
-
-				container.addChild(new Spacer(1));
-				container.addChild(
-					new Text(`${theme.fg("muted", "─── ") + theme.fg("accent", r.agent)} ${rIcon}`, 0, 0),
-				);
-				container.addChild(new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0));
-				if (isFailed(r) && r.errorMessage)
-					container.addChild(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
-				if (r.terminationSignal)
-					container.addChild(new Text(theme.fg("error", `Signal: ${r.terminationSignal}`), 0, 0));
-				if (r.stderr.trim())
-					container.addChild(new Text(theme.fg("error", `stderr: ${r.stderr.trim()}`), 0, 0));
-
-				// Show tool calls
-				for (const item of displayItems) {
-					if (item.type === "toolCall") {
-						container.addChild(
-							new Text(
-								theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)),
-								0,
-								0,
-							),
-						);
-					}
-				}
-
-				// Show final output as markdown
-				if (finalOutput) {
-					container.addChild(new Spacer(1));
-					container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
-				}
-
-				const taskUsage = formatUsageStats(r.usage, r.model);
-				if (taskUsage) container.addChild(new Text(theme.fg("dim", taskUsage), 0, 0));
-			}
-
-			const usageStr = formatUsageStats(aggregateUsage(details.results));
-			if (usageStr) {
-				container.addChild(new Spacer(1));
-				container.addChild(new Text(theme.fg("dim", `Total: ${usageStr}`), 0, 0));
-			}
-			return container;
-		}
-
-		// Collapsed view, or still running: the header, the rows as a summary, then a section per child.
 		const head = `${icon} ${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`;
-		const sections: string[] = [];
-		for (const r of details.results) {
-			const rIcon = resultIcon(r);
-			const displayItems = getDisplayItems(r.messages);
-			let section = `${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}`;
-			if (displayItems.length === 0) {
-				const failed = isFailed(r);
-				let summary = "(no output)";
-				if (r.status === "pending") summary = "(pending...)";
-				else if (r.status === "running") summary = r.lastCall?.summary ?? "(running...)";
-				else if (failed) summary = getFailureSummary(r);
-				section += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
-			} else {
-				section += `\n${renderDisplayItems(displayItems, 5)}`;
-			}
-			sections.push(section);
-		}
-		const usageStr = isRunning ? "" : formatUsageStats(aggregateUsage(details.results));
-		const tail = `${usageStr ? `\n\n${theme.fg("dim", `Total: ${usageStr}`)}` : ""}${expanded ? "" : `\n${theme.fg("muted", "(Ctrl+O to expand)")}`}`;
-		if (!summaryRows) return new Text([head, ...sections].join("\n\n") + tail, 0, 0);
-		const withRows = new Container();
-		withRows.addChild(new Text(head, 0, 0));
-		withRows.addChild(summaryRows);
-		withRows.addChild(new Spacer(1));
-		withRows.addChild(new Text(sections.join("\n\n") + tail, 0, 0));
-		return withRows;
+		// Still running, or collapsed: in a word; expanded and settled: in full.
+		if (expanded && !isRunning) return expandedReport(head);
+		return collapsedReport(head, expanded ? "" : `\n${theme.fg("muted", "(Ctrl+O to expand)")}`);
 	}
 
 	const text = result.content[0];
