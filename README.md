@@ -511,15 +511,15 @@ npm run herdr:install   # copies the mod into ~/.config/herdr-app/mods and check
 ![the sidebar widget](herdr/pi-swarm/preview.png)
 
 The same mod has a second shape: a section in the left sidebar, in the agents list's own language —
-a "Swarm" header with the spinner where the list has its clock, the run's progress as a thin bar
-with its percentage, the three states as colored labels with their counts (`Queued 0 · Running 2 ·
-Done 2`), and the agents at work as rows shaped like the list's: the agent's tile, the task's name,
-its model, the time, a ring. A click grows the widget in place into the panel (`layout.resize`),
-`▾` collapses it again, `open ↗` moves the graph into a tab of its own. That is how it is set up
-here — a block at the end of the sidebar's lists column:
+a "Swarm" header line with the run's progress, its percentage and the spinner where the list has
+its clock, and under it the agents at work as rows shaped like the list's: the agent's tile, the
+task's name, what it is doing, the time, a ring. A row's click peeks that child's terminal at once
+(right-click keeps it as a pane); the header's opens the full graph in a tab. The block is as tall
+as its rows and resizes itself as they come and go; with nothing running it is the header alone.
+That is how it is set up here — a block at the end of the sidebar's lists column:
 
 ```json
-{ "id": "swarm", "type": "block", "size": { "px": 132 }, "content": { "mod": "pi-swarm" } }
+{ "id": "swarm", "type": "block", "size": { "px": 34 }, "content": { "mod": "pi-swarm" } }
 ```
 
 Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel on the right

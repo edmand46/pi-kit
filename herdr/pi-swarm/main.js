@@ -11,10 +11,11 @@ import * as fs from "fs/promises";
 import { PAD, activityOf, edgeCurve, elapsed, factsOf, graphOf, isLive, layout, runStats, statusView } from "./graph.js";
 
 const ASSET = "mods/pi-swarm";
-/** The sidebar block this mod expands in place; see the layout's `swarm` block. */
+/** The sidebar block the list lives in; see the layout's `swarm` block. Its height follows its rows. */
 const BLOCK_ID = "swarm";
-const EXPANDED_PX = 360;
-const CHIP_PX = 132;
+const HEADER_PX = 30;
+const ROW_PX = 30;
+const MAX_ROWS = 6;
 // The three states' colors, as asked: blue queued, orange running, green done; red for failures.
 const BLUE = "#4f8cff";
 const ORANGE = "#ff9f43";
@@ -135,6 +136,12 @@ export default class PiSwarm extends View {
     if (next?.runId !== this.run?.runId) this.selected = null;
     this.run = next;
     this.error = null;
+    this.fitBlock(this.rowsOf(next).length);
+  }
+
+  /** The running children of a run, the list's rows; at most MAX_ROWS. */
+  rowsOf(run) {
+    return (run?.children ?? []).filter((child) => child.status === "running").slice(0, MAX_ROWS);
   }
 
   graph() {
@@ -154,10 +161,11 @@ export default class PiSwarm extends View {
     this.selected = nodes[next].id;
   }
 
+  /** A child's terminal, expanded at once; without one (outside Herdr) the graph stands in. */
   peek(node) {
     const terminal = node?.child?.terminal;
-    if (!terminal) return;
-    run("terminal.peek", { terminal });
+    if (terminal) run("terminal.peek", { terminal });
+    else this.openTab();
   }
 
   peekSelected() {
@@ -168,10 +176,10 @@ export default class PiSwarm extends View {
     run("tab.new", { mod: "pi-swarm", name: "Swarm", props: { tab: true }, focus: true });
   }
 
-  /** In the sidebar: the strip grows into the panel and back, in place. */
-  toggleSize() {
-    if (this.size.height >= (EXPANDED_PX + CHIP_PX) / 2) run("layout.resize", { id: BLOCK_ID, px: CHIP_PX });
-    else run("layout.resize", { id: BLOCK_ID, px: EXPANDED_PX });
+  /** The sidebar block is as tall as its header and rows: resized when the rows change, never otherwise. */
+  fitBlock(rows) {
+    const px = HEADER_PX + rows * ROW_PX + 4;
+    if (Math.abs(this.size.height - px) > 4 && this.size.height > 0) run("layout.resize", { id: BLOCK_ID, px });
   }
 
   focusParent() {
@@ -319,63 +327,47 @@ export default class PiSwarm extends View {
   }
 
   /**
-   * The sidebar widget, in the agents list's language: a section header
-   * ("Swarm", the spinner where the list has its clock), the run's progress as
-   * a thin bar with its percentage, the three states as colored labels with
-   * their counts ("Working 2" style), and the agents at work as rows shaped
-   * like the list's — name, model, time, ring. A click grows it into the
-   * panel.
+   * The sidebar section, in the agents list's language: a header line — "Swarm",
+   * the run's progress and its spinner — and the agents at work as rows shaped
+   * like the list's: the agent's tile, the task, its model, the time, a ring. A
+   * row's click peeks that child's terminal; the header's opens the graph.
    */
-  renderStrip(c, now) {
+  renderSidebar(c, now) {
     const run = this.run;
     const live = isLive(run, now);
     const stats = run ? runStats(run, now) : { working: 0, done: 0, pending: 0, failed: 0 };
     const total = run ? run.children.length : 0;
     const settled = stats.done + stats.failed;
     const percent = total ? Math.round((100 * settled) / total) : 0;
-    const barW = Math.max(60, this.size.width - 20 - 40);
-    const header = h_flex().px(10).gap(8).items_center()
-      .child(div().flex_1().text_size(13).text_color(c.muted).child("Swarm"))
+    const barW = Math.max(40, this.size.width - 20 - 58 - 40 - 18);
+    const header = h_flex().id("header").px(10).h(HEADER_PX).gap(10).items_center().cursor_pointer()
+      .hover((s) => s.bg(c.hover))
+      .on_click(() => this.openTab())
+      .child(div().flex_none().text_size(13).text_color(c.muted).child("Swarm"))
+      .when(Boolean(run), (el) => el
+        .child(h_flex().flex_1().h(4).rounded(2).bg(c.raised).overflow_hidden()
+          .when(settled > 0, (bar) => bar.child(div().h(4).flex_none().bg(live ? c.accent : GREEN).w(Math.round((barW * settled) / total)))))
+        .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(`${percent}%`)))
+      .when(!run, (el) => el.child(div().flex_1()))
       .child(this.spinner(14, live, c));
-    const progress = h_flex().px(10).gap(8).items_center()
-      .child(h_flex().flex_1().h(4).rounded(2).bg(c.raised).overflow_hidden()
-        .when(settled > 0, (el) => el.child(div().h(4).flex_none().bg(live ? c.accent : GREEN).w(Math.round((barW * settled) / total)))))
-      .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(run ? `${percent}%` : "–"));
-    const label = (color, word, count) => h_flex().gap(4).items_center()
-      .child(div().text_size(12).font_weight(600).text_color(count > 0 ? color : c.dim).whitespace_nowrap().child(word))
-      .child(div().text_size(12).text_color(c.dim).whitespace_nowrap().child(String(count)));
-    const labels = h_flex().px(10).gap(12)
-      .child(label(BLUE, "Queued", stats.pending))
-      .child(label(ORANGE, "Running", stats.working))
-      .child(label(GREEN, "Done", stats.done));
-    // The rows: the agents at work first; none at work, the latest of the last run.
-    const children = run?.children ?? [];
-    const running = children.filter((child) => child.status === "running");
-    const shown = (running.length ? running : children.slice(-2)).slice(0, 2);
     const titleOf = (child) => run?.plan?.tasks.find((task) => task.n === child.taskRow)?.title ?? child.task.split("\n")[0].replace(/^#+\s*/, "");
-    // The agent's tile, where the agents list shows the program's icon.
     const tile = (child) => div().flex_none().w(16).h(16).rounded(4).bg(c.selected).flex().items_center().justify_center()
       .text_size(9).font_weight(700).text_color(c.muted).child((child.agent ?? "?").slice(0, 1).toUpperCase());
-    const row = (child) => h_flex().mx(6).h(28).px(8).gap(7).items_center().rounded(10).bg(c.raised)
+    const rows = this.rowsOf(run).map((child) => h_flex().id(`row-${child.index}`).mx(6).h(ROW_PX).px(8).gap(7).items_center().rounded(10).bg(c.raised)
+      .cursor_pointer().hover((s) => s.bg(c.selected))
+      .on_click(() => this.peek({ child }))
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); if (child.terminal) run("terminal.keep", { terminal: child.terminal, place: "right" }); })
       .child(tile(child))
+      // The task's name and what it is doing share the room; both give before the time and the ring do.
       .child(div().flex_1().min_w(0).truncate().text_size(12).font_weight(600).text_color(c.foreground).whitespace_nowrap().child(titleOf(child)))
-      .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(child.model ? String(child.model).split("/").pop() : ""))
-      .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(child.startedAt ? elapsed((child.endedAt ?? now) - child.startedAt, now) : "…"))
-      .when(child.status === "running", (el) => el.child(this.spinner(12, true, c)))
-      .when(child.status === "completed", (el) => el.child(div().flex_none().text_size(11).text_color(GREEN).child("✓")))
-      .when(child.status === "failed" || child.status === "aborted", (el) => el.child(div().flex_none().text_size(11).text_color(RED).child("✗")));
-    const rows = shown.length
-      ? v_flex().pt(2).gap(2).children(shown.map(row))
-      : h_flex().px(10).h(28).items_center().child(div().text_size(11).text_color(c.dim).child("No subagent run yet"));
-    return v_flex().id("strip").size_full().gap(2).cursor_pointer()
-      .hover((s) => s.bg(c.hover))
-      .on_click(() => this.toggleSize())
-      // The widget is its own root: it must hear the block grow, or it would never become the panel.
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(c.dim).whitespace_nowrap().child(child.lastCall?.summary ?? (child.model ? String(child.model).split("/").pop() : "")))
+      .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(child.startedAt ? elapsed(now - child.startedAt, now) : "…"))
+      .child(this.spinner(12, true, c)));
+    return v_flex().id("list").size_full().cursor_pointer()
+      // The list is its own root: it must hear the block's height, or it could not fit it.
       .on_size_change((size, cx) => this.noteSize(size, cx))
       .child(header)
-      .child(progress)
-      .child(labels)
-      .child(div().flex_1().min_h(0).child(rows));
+      .children(rows);
   }
 
   render(cx) {
@@ -383,7 +375,7 @@ export default class PiSwarm extends View {
     const now = Date.now();
     const place = placement();
     if (place) return this.renderChip(c, now, place) ?? div();
-    if (this.size.height > 0 && this.size.height < (EXPANDED_PX + CHIP_PX) / 2) return this.renderStrip(c, now);
+    if (props()?.tab !== true) return this.renderSidebar(c, now);
     const run = this.run;
     const narrow = this.size.width < LIST_BELOW;
     const graph = narrow || this.view === "list" ? false : true;
@@ -420,15 +412,11 @@ export default class PiSwarm extends View {
     }
     const header = v_flex().p(10).pb(6).gap(3).children(headerChildren);
 
-    const inTab = props()?.tab === true;
-    const narrowTools = this.size.width < 320; // a sidebar: the view switch and the collapse, nothing more
     const toolbar = h_flex().px(10).pb(6).gap(6)
       .child(this.chip(c, "graph", graph, "graph", "toggle-view"))
       .child(this.chip(c, "list", !graph, "list", "toggle-view"))
       .child(div().flex_1())
-      .when(Boolean(run?.parentTerminal) && !narrowTools, (el) => el.child(this.chip(c, "parent", false, "parent", "focus-parent", () => this.focusParent())))
-      .when(inTab, (el) => el.child(div()))
-      .when(!inTab, (el) => el.child(this.chip(c, "tab", false, narrowTools ? "↗" : "open ↗", "open-tab", () => this.openTab())).child(this.chip(c, "collapse", false, narrowTools ? "▾" : "▾ collapse", "collapse", () => this.toggleSize())));
+      .when(Boolean(run?.parentTerminal), (el) => el.child(this.chip(c, "parent", false, "parent", "focus-parent", () => this.focusParent())));
 
     const body = !run
       ? v_flex().size_full().items_center().justify_center().p(16).gap(6)

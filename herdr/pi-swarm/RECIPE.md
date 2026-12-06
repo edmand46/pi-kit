@@ -21,20 +21,19 @@ terminal.
 - **Layout.** Wide panels read left to right (depth becomes a column); a sidebar reads top to bottom
   and narrows the cards so a level fits. A panel under 220 px wide shows the list instead.
 
-## The widget
+## The sidebar list
 
-In the left sidebar, as a 132 px block under the agents list, drawn in that list's language: a
-"Swarm" header (muted, 13 px) with a thin ring spinning at the right where the list has its clock; a
-4 px progress bar filled to the run's settled share, `50%` in dim at its right; one line of colored
-labels with counts — `Queued` blue, `Running` orange, `Done` green, dim at zero — like the list's
-`Working 1`; and up to two rows shaped like agent rows: the agent's initial on a 16 px tile, the
-task's name in semibold, its model and time in dim, a ring while it runs, `✓` or `✗` once it has
-settled. With nothing at work the rows show the latest of the last run; with no run, one dim line.
-A click grows the block in place to 360 px — the panel, with the graph stacked one card per row —
-and `▾` collapses it again; `↗` opens the graph in a tab. Set it up with a block
-`{ "id": "swarm", "type": "block", "size": { "px": 132 }, "content": { "mod": "pi-swarm" } }` at
+In the left sidebar, under the agents list, drawn in that list's language: a "Swarm" header line
+(muted, 13 px) with the run's progress as a 4 px bar, its percentage in dim and a thin ring spinning
+at the right where the list has its clock; under it one row per agent at work (at most six), shaped
+like an agent row: the agent's initial on a 16 px tile, the task's name in semibold, what it is
+doing in dim, the time, a ring. A row's click peeks that child's terminal at once; right-click keeps
+it as a pane on the right; the header's click opens the full graph in a tab. The block is as tall as
+its header and rows and resizes itself (`layout.resize`) when the rows change — the header alone
+when nothing runs. Set it up with a block
+`{ "id": "swarm", "type": "block", "size": { "px": 34 }, "content": { "mod": "pi-swarm" } }` at
 the end of the sidebar's lists column. As a floating block the same mod is only a chip (a drawer on
-hover).
+hover); opened with `props: { tab: true }` it is the full graph panel.
 
 ## How it behaves
 
