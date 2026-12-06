@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRunningResult, type SingleResult } from "../../extensions/subagent/child.ts";
 import { applyEvent } from "../../extensions/subagent/child.ts";
-import { barCells, costText, elapsedText, overall, overallCells, rowOf, rowsOf } from "../../extensions/subagent/view.ts";
+import { barCells, costText, durationText, elapsedText, overall, overallCells, rowOf, rowsOf } from "../../extensions/subagent/view.ts";
 
 function child(status: SingleResult["status"], ago: number, now: number): SingleResult {
 	const result = createRunningResult("explorer", "### Task 2 — Rewrite the status line\n\nBody.");
@@ -28,12 +28,17 @@ test("barCells: full once settled, empty while pending, a block moving along it 
 	assert.equal(barCells("running", 1500, 4), ".>>>", "a narrow bar fits its block");
 });
 
-test("elapsedText, costText", () => {
+test("elapsedText, costText, durationText", () => {
 	assert.equal(elapsedText(0), "0s");
 	assert.equal(elapsedText(12_400), "12s");
 	assert.equal(elapsedText(65_000), "1m 05s");
 	assert.equal(costText(0), "");
 	assert.equal(costText(0.0124), "$0.012");
+	assert.equal(durationText(320), "0.3s");
+	assert.equal(durationText(9_960), "10.0s");
+	assert.equal(durationText(12_400), "12s");
+	assert.equal(durationText(75_000), "1m 15s");
+	assert.equal(durationText(-5), "0.0s");
 });
 
 test("overall and overallCells count the settled share; a run without results is empty", () => {

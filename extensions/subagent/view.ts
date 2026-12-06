@@ -54,6 +54,14 @@ export function elapsedText(ms: number): string {
 	return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
+/** A tool call's time: tenths under ten seconds, whole seconds to a minute, then minutes. */
+export function durationText(ms: number): string {
+	if (ms < 10_000) return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+	if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+	const minutes = Math.floor(ms / 60_000);
+	return `${minutes}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
+}
+
 /** A bar of `width` cells: full once settled, a block running along it while working, empty while waiting. */
 export function barCells(status: SingleResult["status"], elapsedMs: number, width = BAR_WIDTH): string {
 	if (status === "completed") return "#".repeat(width);

@@ -48,7 +48,7 @@ import { type Static, Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
 import { applyEvent, createRunningResult, emptyUsage, launchPiped, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
 import { taskRowOf } from "./task.ts";
-import { ACTIVITY_WIDTH, BAR_WIDTH, costText, elapsedText, isFailed, overall, overallCells, type Row, rowsOf, TITLE_WIDTH } from "./view.ts";
+import { ACTIVITY_WIDTH, BAR_WIDTH, costText, durationText, elapsedText, isFailed, overall, overallCells, type Row, rowsOf, TITLE_WIDTH } from "./view.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
@@ -231,7 +231,7 @@ function truncateModelOutput(output: string): string {
 	return body.content ? `${body.content}\n\n${notice}` : notice;
 }
 
-type DisplayItem = { type: "text"; text: string } | { type: "toolCall"; name: string; args: Record<string, any> };
+type DisplayItem = { type: "text"; text: string } | { type: "toolCall"; id?: string; name: string; args: Record<string, any> };
 
 function getDisplayItems(messages: Message[]): DisplayItem[] {
 	const items: DisplayItem[] = [];
@@ -239,7 +239,7 @@ function getDisplayItems(messages: Message[]): DisplayItem[] {
 		if (msg.role === "assistant") {
 			for (const part of msg.content) {
 				if (part.type === "text") items.push({ type: "text", text: part.text });
-				else if (part.type === "toolCall") items.push({ type: "toolCall", name: part.name, args: part.arguments });
+				else if (part.type === "toolCall") items.push({ type: "toolCall", id: part.id, name: part.name, args: part.arguments });
 			}
 		}
 	}
@@ -1025,7 +1025,17 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 
 	const mdTheme = getMarkdownTheme();
 
-	const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
+	/** A tool call of the report: what it targets; how it went and how long once its call is known. */
+	const callLine = (item: Extract<DisplayItem, { type: "toolCall" }>, r: SingleResult): string => {
+		const call = item.id ? r.calls.find((candidate) => candidate.toolCallId === item.id) : undefined;
+		const text = formatToolCall(item.name, item.args, theme.fg.bind(theme));
+		if (!call || call.status === "running") return theme.fg("muted", "→ ") + text;
+		const mark = call.status === "error" ? theme.fg("error", "✗ ") : "";
+		const time = call.durationMs === undefined ? "" : theme.fg("dim", ` · ${durationText(call.durationMs)}`);
+		return `${theme.fg("muted", "→ ")}${mark}${text}${time}`;
+	};
+
+	const renderDisplayItems = (items: DisplayItem[], r: SingleResult, limit?: number) => {
 		const toShow = limit ? items.slice(-limit) : items;
 		const skipped = limit && items.length > limit ? items.length - limit : 0;
 		let text = "";
@@ -1035,7 +1045,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 				const preview = expanded ? item.text : item.text.split("\n").slice(0, 3).join("\n");
 				text += `${theme.fg("toolOutput", preview)}\n`;
 			} else {
-				text += `${theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme))}\n`;
+				text += `${callLine(item, r)}\n`;
 			}
 		}
 		return text.trimEnd();
@@ -1077,14 +1087,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 				container.addChild(new Text(theme.fg("muted", "(no output)"), 0, 0));
 			} else {
 				for (const item of displayItems) {
-					if (item.type === "toolCall")
-						container.addChild(
-							new Text(
-								theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)),
-								0,
-								0,
-							),
-						);
+					if (item.type === "toolCall") container.addChild(new Text(callLine(item, r), 0, 0));
 				}
 				if (finalOutput) {
 					container.addChild(new Spacer(1));
@@ -1105,7 +1108,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		if (isError && r.errorMessage) text += `\n${theme.fg("error", `Error: ${r.errorMessage}`)}`;
 		else if (displayItems.length === 0) text += `\n${theme.fg("muted", "(no output)")}`;
 		else {
-			text += `\n${renderDisplayItems(displayItems, COLLAPSED_ITEM_COUNT)}`;
+			text += `\n${renderDisplayItems(displayItems, r, COLLAPSED_ITEM_COUNT)}`;
 			if (displayItems.length > COLLAPSED_ITEM_COUNT) text += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
 		}
 		const usageStr = formatUsageStats(r.usage, r.model);
@@ -1134,9 +1137,12 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		return total;
 	};
 
-	/** A child's heading in a report: `─── Step 2: worker ✗` in a chain, `─── worker ✗` in parallel. */
-	const sectionTitle = (r: SingleResult): string =>
-		`${theme.fg("muted", details.mode === "chain" ? `─── Step ${r.step}: ` : "─── ")}${theme.fg("accent", r.agent)} ${resultIcon(r)}`;
+	/** A child's heading in a report: `─── Step 2: worker ✗` in a chain, `─── worker ✗` in parallel; its failed calls counted. */
+	const sectionTitle = (r: SingleResult): string => {
+		const failedCalls = r.calls.filter((call) => call.status === "error").length;
+		const note = failedCalls ? theme.fg("warning", ` · ${failedCalls} call${failedCalls > 1 ? "s" : ""} failed`) : "";
+		return `${theme.fg("muted", details.mode === "chain" ? `─── Step ${r.step}: ` : "─── ")}${theme.fg("accent", r.agent)} ${resultIcon(r)}${note}`;
+	};
 
 	/** One child's section, expanded: its task, how it failed, its tool calls, its report, its usage. */
 	const childSection = (r: SingleResult): Component[] => {
@@ -1145,7 +1151,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		if (r.terminationSignal) section.push(new Text(theme.fg("error", `Signal: ${r.terminationSignal}`), 0, 0));
 		if (r.stderr.trim()) section.push(new Text(theme.fg("error", `stderr: ${r.stderr.trim()}`), 0, 0));
 		for (const item of getDisplayItems(r.messages)) {
-			if (item.type === "toolCall") section.push(new Text(theme.fg("muted", "→ ") + formatToolCall(item.name, item.args, theme.fg.bind(theme)), 0, 0));
+			if (item.type === "toolCall") section.push(new Text(callLine(item, r), 0, 0));
 		}
 		const finalOutput = getFinalOutput(r.messages);
 		if (finalOutput) {
@@ -1160,7 +1166,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 	/** One child's section, collapsed: its heading and, in a word, how it ended — or its last items. */
 	const collapsedSection = (r: SingleResult): string => {
 		const displayItems = getDisplayItems(r.messages);
-		if (displayItems.length > 0) return `${sectionTitle(r)}\n${renderDisplayItems(displayItems, 5)}`;
+		if (displayItems.length > 0) return `${sectionTitle(r)}\n${renderDisplayItems(displayItems, r, 5)}`;
 		const failed = isFailed(r);
 		let summary = "(no output)";
 		if (r.status === "pending") summary = "(pending...)";

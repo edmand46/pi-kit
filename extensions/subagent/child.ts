@@ -30,7 +30,8 @@ export interface UsageState {
 	turns: number;
 }
 
-const MAX_CALLS = 60;
+/** The most calls kept per child: the live view needs a few, the report wants them all. */
+const MAX_CALLS = 200;
 
 export interface SingleResult {
 	agent: string;

@@ -171,6 +171,42 @@ test("the expanded chain and parallel reports: header, rows, a gap, a section pe
 	assert.ok(chain.includes("Total: 3 turns ↑7 ↓3 $0.0030") && !chain.includes("Ctrl+O"));
 });
 
+test("the report shows how a child's calls went: ✗ and the time on the line, the failures counted in the heading", async () => {
+	const tool = await loadTool();
+	const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.001 } };
+	const r = child("worker", "Ship it", "completed", 60_000);
+	applyEvent(r, { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "src/a.ts" } } as never);
+	applyEvent(r, { type: "tool_execution_end", toolCallId: "c1", toolName: "read", result: { content: [] }, isError: false } as never);
+	applyEvent(r, { type: "tool_execution_start", toolCallId: "c2", toolName: "bash", args: { command: "npm test" } } as never);
+	applyEvent(r, { type: "tool_execution_end", toolCallId: "c2", toolName: "bash", result: { content: [] }, isError: true } as never);
+	r.calls[0].durationMs = 320;
+	r.calls[1].durationMs = 12_400;
+	applyEvent(
+		r,
+		{
+			type: "message_end",
+			message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "src/a.ts" } }, { type: "toolCall", id: "c2", name: "bash", arguments: { command: "npm test" } }], usage },
+		} as never,
+	);
+	// A call the stream never showed — an older session's details: as before, no mark, no time.
+	applyEvent(r, { type: "message_end", message: { role: "assistant", content: [{ type: "toolCall", id: "c3", name: "grep", arguments: { pattern: "TODO" } }], usage } } as never);
+	const other = child("explorer", "Map it", "completed", 60_000);
+	applyEvent(other, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Mapped." }], usage } } as never);
+	const details = { mode: "parallel", results: [other, r], isError: false };
+
+	const expanded = report(tool, { content: [], details }, true);
+	const at = expanded.indexOf("─── worker ✓ · 1 call failed");
+	assert.ok(at > 0, `the failures counted in the heading: ${expanded.join(" | ")}`);
+	assert.equal(expanded[at + 1], "Task: Ship it");
+	assert.equal(expanded[at + 2], "→ read src/a.ts · 0.3s", "a call that went well, with its time");
+	assert.equal(expanded[at + 3], "→ ✗ $ npm test · 12s", "one that did not, marked in the line");
+	assert.equal(expanded[at + 4], "→ grep /TODO/ in .", "a call the stream never showed: as before");
+	assert.ok(expanded.includes("─── explorer ✓"), "no count on a child whose calls all went well");
+
+	const collapsed = report(tool, { content: [], details }, false);
+	assert.ok(collapsed.includes("─── worker ✓ · 1 call failed") && collapsed.includes("→ ✗ $ npm test · 12s"), "the collapsed section too");
+});
+
 test("a wide glyph counts as two cells: a CJK or emoji title still fits the terminal", async () => {
 	const tool = await loadTool();
 	const { state, context, pass } = row();
