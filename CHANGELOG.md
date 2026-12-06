@@ -2,6 +2,17 @@
 
 ## [1.5.0] - 2026-12-06
 
+### Herdr: children that read, and clean up after themselves
+
+- Inside Herdr a child's terminal is named after its agent and its task
+  (`explorer-rewrite-the-status-line`, cut at a word's end, unique among the live terminals) and
+  labelled `herdr.task` from a plan row.
+- The parent reports itself as working on its children (`2/4 done · 1 working`), which Herdr's
+  agents list shows in the parent's row.
+- When a run is over, its children's terminals are removed and forgotten in the run's state;
+  `subagent.herdr.keep` in `settings.json` (`"until-end"`, the default; `"always"`; `"never"` —
+  removed as each exits) or `PIKIT_SUBAGENT_KEEP` decides.
+
 - **glm, no `/glm apply` needed.** At the first start in the TUI the kit writes the recommended settings
   itself, once, into a `settings.json` that has none of them yet, and says so in one line; the values
   apply on `/reload` or the next start. A file that already has some of them is left alone —
