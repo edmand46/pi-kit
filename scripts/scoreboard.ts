@@ -210,27 +210,32 @@ function report(file: string, projectDir: string): string {
 		const tasksCalls = run.filter((s) => s.mode === "tasks");
 		const children = run.flatMap((s) => s.details?.results ?? []);
 		const u = usageOf(children);
-		const rows = children.map((c) => taskRow(c.task)).filter((r): r is number => r !== undefined);
+		// Rows are dispatched by the agents that implement; a `reviewer` child is a pass over a landed row, not a second dispatch.
+		const reviewers = children.filter((c) => c.agent === "reviewer");
+		const rows = children.filter((c) => c.agent !== "reviewer").map((c) => taskRow(c.task)).filter((r): r is number => r !== undefined);
 		const dispatched = [...new Set(rows)].sort((a, b) => a - b);
-		const again = rows.filter((r, i) => rows.indexOf(r) !== i);
+		const again = [...new Set(rows.filter((r, i) => rows.indexOf(r) !== i))].sort((a, b) => a - b);
+		const reviewed = [...new Set(reviewers.map((c) => taskRow(c.task)).filter((r): r is number => r !== undefined))].sort((a, b) => a - b);
+		const reviewUsage = usageOf(reviewers);
 		const maxParallel = Math.max(...run.map((s) => s.items.length));
 		const planRows = (planState(planFile ?? "", projectDir)?.rows ?? []).length;
 		const skipped = planRows ? Array.from({ length: planRows }, (_, i) => i + 1).filter((r) => !dispatched.includes(r)) : [];
 		out.push(
 			`run       subagent calls ${run.length}: tasks ${tasksCalls.length} (${tasksCalls.map((s) => s.items.length).join("/") || "—"}) · single ${run.length - tasksCalls.length} · ${maxParallel} at most at once`,
 		);
-		out.push(`          rows dispatched: ${dispatched.join(" ") || "—"}${again.length ? ` · again: ${again.join(", ")}` : ""}${skipped.length ? ` · never dispatched: ${skipped.join(" ")}` : ""}`);
+		out.push(`          rows dispatched: ${dispatched.join(" ") || "—"}${again.length ? ` · fix-ups: ${again.join(", ")}` : ""}${skipped.length ? ` · never dispatched: ${skipped.join(" ")}` : ""}`);
+		if (reviewed.length) out.push(`          reviewed by reviewer: ${reviewed.join(" ")}${reviewUsage.failed ? ` · ${reviewUsage.failed} failed` : ""} · $${reviewUsage.cost.toFixed(2)} · ${reviewUsage.calls} calls`);
 		const byAgent = new Map<string, number>();
 		for (const c of children) byAgent.set(c.agent ?? "?", (byAgent.get(c.agent ?? "?") ?? 0) + 1);
 		out.push(`          children ${u.n} (${[...byAgent].map(([a, n]) => `${a} ${n}`).join(", ")}) · failed ${u.failed} · ${usageText(u)}`);
 
-		// The review: what the main agent did between the plan and the end, by hand.
+		// The review by hand: what the main agent did between the plan and the end, itself.
 		const after = calls.filter((_, i) => i > planWrite);
 		const diffs = after.filter((c) => c.name === "bash" && /git diff/.test(commandOf(c.arguments))).length;
 		const reads = after.filter((c) => c.name === "read").length;
 		const checks = after.filter((c) => c.name === "bash" && /npm (test|run check)/.test(commandOf(c.arguments))).length;
 		const perRow = dispatched.length ? ((diffs + reads + checks) / dispatched.length).toFixed(1) : "—";
-		out.push(`          review: git diff ${diffs} · reads ${reads} · checks ${checks} · ${perRow} actions per row`);
+		out.push(`          review by hand: git diff ${diffs} · reads ${reads} · checks ${checks} · ${perRow} actions per row`);
 		const hand = after.filter((c) => (c.name === "edit" || c.name === "write") && !pathOf(c.arguments).includes(PLAN_DIR));
 		if (hand.length) out.push(`          hand edits by the main agent: ${hand.length} (${[...new Set(hand.map((c) => pathOf(c.arguments)))].join(", ")})`);
 	}
