@@ -7,14 +7,15 @@
  * to the plan file.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import type { CustomEntry, CustomMessageEntry, SessionEntry, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createMockSession, type MockSession } from "./helpers/session.ts";
 import { messageText, messagesOf, startMockZai, type MockStep, type MockZaiServer } from "./helpers/mock-zai-server.ts";
-import { planPathFor } from "../extensions/flow.ts";
+import { planNext, planPathFor } from "../extensions/flow.ts";
 
 const FLOW_EXTENSION = fileURLToPath(new URL("../extensions/flow.ts", import.meta.url));
 
@@ -192,10 +193,11 @@ test("integration: 1 → (2, 3) → 4 — four runs of /flow demo follow plan_ne
 
 		// Row 1 done: both workers are ready — their files do not overlap.
 		const first = await run(chain(1), "plan_next_1");
-		assert.match(first, /^Wave: Task 2 — Bravo \[worker\], Task 3 — Charlie \[worker\]$/m);
+		assert.match(first, /^Wave:\n  2 worker  Bravo\n  3 worker  Charlie$/m, "one line per row, with its agent");
 		assert.match(first, /task: "Task 2"/);
 		assert.match(first, /task: "Task 3"/);
-		assert.match(first, /^Blocked: Task 4 — waits for Task 2, 3$/m);
+		assert.match(first, /^Blocked:\n  Task 4 — waits for Task 2, 3$/m);
+		assert.doesNotMatch(first, /^Path:/m, "the path is in the call and in the details, not on its own line");
 		// The wave's call, then the reviewer's — the same rows again, one reviewer each — then how to read the verdicts.
 		const calls = [...first.matchAll(/^subagent\(\{ tasks: \[\n[\s\S]*?\n\] \}\)/gm)].map((match) => match[0]);
 		assert.equal(calls.length, 2, "the wave call, then the reviewer call");
@@ -216,14 +218,14 @@ test("integration: 1 → (2, 3) → 4 — four runs of /flow demo follow plan_ne
 
 		// Rows 1 and 2 done: row 3 alone — row 4 still waits for row 3.
 		const second = await run(chain(1, 2), "plan_next_2");
-		assert.match(second, /^Wave: Task 3 — Charlie \[worker\]$/m);
+		assert.match(second, /^Wave:\n  3 worker  Charlie$/m);
 		assert.match(second, /task: "Task 3"/);
 		assert.doesNotMatch(second, /task: "Task 4"/);
 		assert.equal(readFileSync(plan, "utf8"), chain(1, 2), "the run wrote nothing to the plan");
 
 		// Rows 1–3 done: the last row.
 		const third = await run(chain(1, 2, 3), "plan_next_3");
-		assert.match(third, /^Wave: Task 4 — Delta \[solver\]$/m);
+		assert.match(third, /^Wave:\n  4 solver  Delta$/m);
 		assert.match(third, /task: "Task 4"/);
 		assert.equal(readFileSync(plan, "utf8"), chain(1, 2, 3), "the run wrote nothing to the plan");
 
@@ -246,11 +248,11 @@ test("integration: a broken table → the list of problems and the clean wave st
 	try {
 		server.setSteps(planNextThenText("plan_next_1"));
 		const broken = thePlanNext(await recordedRun(mock, "/flow demo"));
-		assert.match(broken, /^Wave: Task 1 — Alpha \[solver\]$/m, "the clean row is the wave");
+		assert.match(broken, /^Wave:\n  1 solver  Alpha$/m, "the clean row is the wave");
 		assert.match(broken, /task: "Task 1"/);
 		assert.match(
 			broken,
-			/^Blocked: Task 2 — waits for Task 1, Task 3 — waits for Task 1, Task 4 — waits for Task 2, 3, Task 5 — Task 5: no `### Task 5 — …` section in the plan, Task 6 — Task 6: depends on unknown row 9, Task 7 — Task 7: unknown agent `intern` \(worker \| solver \| self \| done\)$/m,
+			/^Blocked:\n  Task 2 — waits for Task 1\n  Task 3 — waits for Task 1\n  Task 4 — waits for Task 2, 3\n  Task 5 — Task 5: no `### Task 5 — …` section in the plan\n  Task 6 — Task 6: depends on unknown row 9\n  Task 7 — Task 7: unknown agent `intern` \(worker \| solver \| self \| done\)$/m,
 		);
 		assert.match(broken, /^- Task 5: no `### Task 5 — …` section in the plan$/m);
 		assert.match(broken, /^- Task 6: depends on unknown row 9$/m);
@@ -287,14 +289,14 @@ test("integration: `mode: self` → the session does the rows itself, with the r
 
 		// A row written for an agent is the session's own in `mode: self` — reviewed like a delegated one.
 		const { text: ready, nudges } = await run(own("worker"), "plan_next_1");
-		assert.match(ready, /^Ready: Task 1 — Alpha \[worker\]$/m);
+		assert.match(ready, /^Ready:\n  1 worker  Alpha$/m);
 		assert.match(ready, /^Mode: self — do the ready rows yourself in this session\. After each row lands, send this with that row alone:$/m);
 		assert.match(ready, REVIEW, "the reviewer call, the row alone");
 		assert.equal(nudges, 0, "mode: self is not nudged");
 
 		// A `self` row goes through the reviewer the same way.
 		const { text: yours } = await run(own("self"), "plan_next_2");
-		assert.match(yours, /^Yours \(do them yourself, in order\): Task 1 — Alpha$/m);
+		assert.match(yours, /^Yours \(do them yourself, in order\):\n  1 self     Alpha$/m);
 		assert.match(yours, REVIEW);
 
 		// Nothing to do now — the row is blocked: no call, and never an empty one.
@@ -371,5 +373,53 @@ test("integration: the last row landed → the extension writes `status: done` a
 	} finally {
 		mock.dispose();
 		await server.close();
+	}
+});
+
+/** The `plan_next` tool as flow registers it. */
+async function loadPlanNext(): Promise<ToolDefinition> {
+	let tool: ToolDefinition | undefined;
+	const pi = new Proxy({} as Record<string, unknown>, {
+		get: (_target, key: string) => (key === "registerTool" ? (definition: ToolDefinition) => (tool = definition) : () => () => {}),
+	});
+	(await import(FLOW_EXTENSION)).default(pi as never);
+	assert.ok(tool, "flow registers plan_next");
+	return tool;
+}
+
+/** `plan_next` on screen: compact by default, the whole text under Ctrl+O, and no reset inside any line. */
+test("plan_next renders compact — a heading, the wave one line per row, the call in one line; the whole text under Ctrl+O; no reset in a line", async () => {
+	const tool = await loadPlanNext();
+	const cwd = mkdtempSync(join(tmpdir(), "pi-kit-flow-"));
+	const path = join(cwd, ".pikit", "plans", "demo.md");
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, chain(1));
+	const theme = { fg: (token: string, text: string) => `\x1b[${token.length}m${text}\x1b[39m`, bold: (text: string) => text };
+	const render = (result: unknown, expanded: boolean): string[] =>
+		(tool.renderResult as unknown as (result: unknown, options: unknown, theme: unknown, context: unknown) => { render(width: number): string[] })(result, { expanded }, theme, { invalidate() {} }).render(120);
+	const plain = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd();
+
+	const compactRaw = render(planNext(path), false);
+	const compact = compactRaw.map(plain);
+	assert.deepEqual(compact, [
+		"plan_next demo · approved · 1/4 done · 2 ready · 1 blocked",
+		"  wave  2 worker   Bravo",
+		"        3 worker   Charlie",
+		"  blocked 4 — waits for Task 2, 3",
+		"  call   subagent({ tasks: [ 2 items: 2 worker, 3 worker ] })  · ctrl+o to expand",
+	]);
+	const expandedRaw = render(planNext(path), true);
+	const expanded = expandedRaw.map(plain);
+	assert.ok(expanded.some((line) => line.startsWith("Plan: demo")), "the whole text under Ctrl+O");
+	assert.ok(expanded.some((line) => line.includes("## Verdict")), "wrapped, not cut: the ending's reading of the verdicts is whole");
+
+	// A draft: the ending stands in for the call.
+	writeFileSync(path, DRAFT);
+	const draftRaw = render(planNext(path), false);
+	assert.equal(plain(draftRaw.at(-1) ?? ""), "  The plan is draft — approve it (status: approved) first; nothing to run.");
+
+	// A reset inside a line would drop the tool box's background for the rest of it.
+	for (const line of [...compactRaw, ...expandedRaw, ...draftRaw]) {
+		assert.ok(!line.includes("\x1b[0m"), `no reset inside a line (${JSON.stringify(plain(line))})`);
 	}
 });

@@ -12,8 +12,8 @@ import { fileURLToPath } from "node:url";
 import { applyEvent, createRunningResult, type SingleResult } from "../../extensions/subagent/child.ts";
 
 const EXTENSION = fileURLToPath(new URL("../../extensions/subagent/index.ts", import.meta.url));
-/** Colors as escape codes, as the real theme emits them; `plain` strips them. */
-const theme = { fg: (token: string, text: string) => `\x1b[${token.length}m${text}\x1b[0m`, bold: (text: string) => text };
+/** Colors as escape codes, as the real theme emits them — a color closed by the default-fg code, never `\x1b[0m`, which would also drop the box's background; `plain` strips them. */
+const theme = { fg: (token: string, text: string) => `\x1b[${token.length}m${text}\x1b[39m`, bold: (text: string) => text };
 const plain = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd();
 
 interface Tool {
@@ -81,7 +81,7 @@ test("the row in pi's order: the header alone, the live view from the first part
 		assert.equal(live.length, 1 + results.length, "a header and a row per child");
 		assert.match(live[1], /^━{8} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
 		const raw = tool.renderResult(partial, { expanded: false }, theme, context).render(120) as readonly string[];
-		assert.match(raw[0], / \x1b\[\d+m━{4}\x1b\[0m\x1b\[\d+m─{8}\x1b\[0m\x1b\[\d+m 33%/, "the share colored, the rest dim: a track");
+		assert.match(raw[0], / \x1b\[\d+m━{4}\x1b\[39m\x1b\[\d+m─{8}\x1b\[39m\x1b\[\d+m 33%/, "the share colored, the rest dim: a track");
 		assert.match(live[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
 		assert.match(live[3], /^─{8} ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
 		assert.ok(live.every((line) => line.length <= 120), "no line wider than the terminal");
@@ -90,8 +90,8 @@ test("the row in pi's order: the header alone, the live view from the first part
 		// A narrow terminal: the title and the activity give, the bar and the facts stay.
 		const narrow = tool.renderResult(partial, { expanded: false }, theme, context).render(70).map(plain);
 		assert.ok(narrow.every((line) => line.length <= 70), `every line fits 70 (${narrow.map((line) => line.length).join(",")})`);
-		assert.match(narrow[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2.*…\s+edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, a cell stays between it and the activity, the bar and the facts stay");
-		assert.match(narrow[1], /^━{8} ✓ explorer\s+Task 1.*…\s*done\s+· \d+s$/, "so is a long title");
+		assert.match(narrow[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2.*…\s+edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the activity stays, the bar and the facts stay");
+		assert.match(narrow[1], /^━{8} ✓ explorer\s+Task 1 — Map the modules  done · \d+s$/, "a title that fits keeps whole: the facts follow it at once");
 
 		// Settled: the report on the pass it arrives, the rows kept as a summary; the tick stops.
 		const final = {
@@ -140,8 +140,27 @@ test("siblings that share a preamble read apart in the header and the rows; the 
 		assert.equal(rows.length, 3, "a row per child");
 		assert.match(rows[0], /^━{8} ✓ explorer\s+1\. Where is the gate read\?\s+done\s+· \d+s$/);
 		assert.match(rows[1], /^━{8} ✓ explorer\s+1\. What does the footer show\?\s+done\s+· \d+s$/);
-		assert.match(rows[2], /^━{8} ✓ explorer\s+1\. Which rows of a plan are ready\? done\s+· \d+s$/, "the longest title sets the column: one cell to its status");
+		assert.match(rows[2], /^━{8} ✓ explorer\s+1\. Which rows of a plan are ready\?\s+done · \d+s$/, "the longest title sets no column any more: the facts follow it at once");
 		for (const line of rows) assert.ok(!/ {12,}/.test(line), `no gap under a short "done" (${JSON.stringify(line)})`);
+	} finally {
+		if (state.timer) clearInterval(state.timer);
+	}
+});
+
+/**
+ * A cut title or activity leaves no `\x1b[0m` inside the line: a reset there also drops the tool box's
+ * background for the rest of the line — the uneven fill of a row with a long command.
+ */
+test("a cut title or activity leaves no reset inside the line: the box's fill stays even", async () => {
+	const tool = await loadTool();
+	const { state, context } = row();
+	try {
+		const long = child("solver", `Task 2 — ${"a very long section heading that runs well past the title column ".repeat(2)}`, "running", 5_000);
+		applyEvent(long, { type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: `echo ${"x".repeat(90)}` } } as never);
+		const partial = { content: [{ type: "text" as const, text: "" }], details: { mode: "single" as const, results: [long], isError: false } };
+		const lines = tool.renderResult(partial, { expanded: false }, theme, context).render(120) as string[];
+		assert.ok(lines.some((line) => line.includes("…")), "the title and the activity are cut");
+		assert.ok(lines.every((line) => !line.includes("\x1b[0m")), `no reset inside a line (${lines.map((line) => (line.match(/\x1b\[0m/g) ?? []).length).join(",")})`);
 	} finally {
 		if (state.timer) clearInterval(state.timer);
 	}

@@ -21,8 +21,8 @@
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { type AgentToolResult } from "@earendil-works/pi-agent-core";
-import { parseFrontmatter, type ExtensionContext, type ExtensionAPI, type SessionBoundaryDraft, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import { type AutocompleteItem, Text } from "@earendil-works/pi-tui";
+import { parseFrontmatter, type ExtensionContext, type ExtensionAPI, type SessionBoundaryDraft, type SessionEntry, type Theme } from "@earendil-works/pi-coding-agent";
+import { type AutocompleteItem, sliceByColumn, Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 // ---------------------------------------------------------------------------
@@ -289,7 +289,7 @@ export function nextWave(plan: Plan): Wave {
 	return wave;
 }
 
-/** The `subagent` call for the wave, one task per line, the plan as the spec of each. */
+/** The `subagent` call for the wave, one task per line, the plan as the spec of each: absolute, as `subagent` resolves it against the agent's own cwd. */
 export function formatCall(plan: Plan, wave: Wave): string {
 	const spec = resolve(plan.path);
 	const items = wave.ready.map((n) => {
@@ -346,26 +346,35 @@ function ending(plan: Plan, wave: Wave): string {
 	return `Nothing is ready: ${open} open rows wait on Task ${waiting.join(", ")}. Nothing to run.`;
 }
 
-/** The whole text `plan_next` returns: the counters, the wave, what is left, the problems, then the one ending. */
+/**
+ * The whole text `plan_next` returns: the counters, the wave — one line per row — what is left,
+ * the problems, then the one ending.
+ */
 export function formatStatus(plan: Plan, wave: Wave): string {
 	const total = plan.rows.length;
 	const rowOf = (n: number): PlanRow | undefined => plan.rows.find((row) => row.n === n);
 	const open = total - wave.done.length;
 	const lines = [
 		`Plan: ${plan.name ?? basename(plan.path)} — ${plan.status ?? "no status"}, mode: ${plan.mode ?? "—"}`,
-		`Path: ${resolve(plan.path)}`,
 		`Rows: ${total} total · ${wave.done.length} done · ${wave.yours.length} yours · ${open} open · ${wave.ready.length} ready now · ${wave.blocked.length} blocked`,
 	];
-	const ready = wave.ready.map((n) => `Task ${n} — ${rowOf(n)?.name ?? "?"} [${rowOf(n)?.agent ?? "worker"}]`).join(", ");
-	if (ready) lines.push(`${plan.mode === "self" ? "Ready" : "Wave"}: ${ready}`);
+	if (wave.ready.length > 0) {
+		lines.push(`${plan.mode === "self" ? "Ready" : "Wave"}:`);
+		for (const n of wave.ready) lines.push(`  ${n} ${(rowOf(n)?.agent ?? "worker").padEnd(7)} ${rowOf(n)?.name ?? "?"}`);
+	}
 	if (wave.later.length > 0) lines.push(`Later (files overlap the wave): ${wave.later.map((n) => `Task ${n}`).join(", ")}`);
 	if (wave.yours.length > 0) {
-		lines.push(`Yours (do them yourself, in order): ${wave.yours.map((n) => `Task ${n} — ${rowOf(n)?.name ?? "?"}`).join(", ")}`);
+		lines.push("Yours (do them yourself, in order):");
+		for (const n of wave.yours) lines.push(`  ${n} self     ${rowOf(n)?.name ?? "?"}`);
 	}
 	if (wave.blocked.length > 0) {
-		lines.push(`Blocked: ${wave.blocked.map((blocked) => `Task ${blocked.row} — ${blocked.reason}`).join(", ")}`);
+		lines.push("Blocked:");
+		for (const blocked of wave.blocked) lines.push(`  Task ${blocked.row} — ${blocked.reason}`);
 	}
-	if (plan.problems.length > 0) lines.push(`Problems:\n${plan.problems.map((problem) => `- ${problem.message}`).join("\n")}`);
+	if (plan.problems.length > 0) {
+		lines.push("Problems:");
+		for (const problem of plan.problems) lines.push(`- ${problem.message}`);
+	}
 	lines.push("", ending(plan, wave));
 	return lines.join("\n");
 }
@@ -387,11 +396,16 @@ export function createFlowState(): FlowState {
 	return { active: null, nudged: false, restored: false };
 }
 
+/** What `plan_next` leaves in `details` for its own renderer and anything else that reads the result. */
 export interface PlanNextDetails {
 	plan: string;
+	name: string | null;
 	status: Plan["status"];
 	mode: Plan["mode"];
 	wave: Wave;
+	rows: Array<{ n: number; name: string; agent: PlanRow["agent"]; done: boolean }>;
+	/** The closing line of the text, for the compact view. */
+	ending: string;
 	problems: PlanProblem[];
 }
 
@@ -528,20 +542,82 @@ export function nudgeLine(wave: unknown): string {
 /** An empty wave, for a result that has no plan to compute one from. */
 const NO_WAVE: Wave = { ready: [], later: [], yours: [], done: [], blocked: [] };
 
-/** `plan_next`'s result: the text for the model, the parsed facts for anything that reads the details. */
-function planNext(path: string): AgentToolResult<PlanNextDetails> {
+/** `plan_next`'s result: the text for the model, the parsed facts for the renderer and anything else that reads the details. */
+export function planNext(path: string): AgentToolResult<PlanNextDetails> {
 	const loaded = loadPlan(path);
 	if (!loaded.ok) {
 		return {
 			content: [{ type: "text", text: loaded.message }],
-			details: { plan: path, status: null, mode: null, wave: NO_WAVE, problems: [] },
+			details: { plan: path, name: null, status: null, mode: null, wave: NO_WAVE, rows: [], ending: loaded.message, problems: [] },
 		};
 	}
 	const { plan, wave } = loaded;
 	return {
 		content: [{ type: "text", text: formatStatus(plan, wave) }],
-		details: { plan: path, status: plan.status, mode: plan.mode, wave, problems: plan.problems },
+		details: {
+			plan: path,
+			name: plan.name,
+			status: plan.status,
+			mode: plan.mode,
+			wave,
+			rows: plan.rows.map((row) => ({ n: row.n, name: row.name, agent: row.agent, done: row.done })),
+			ending: ending(plan, wave),
+			problems: plan.problems,
+		},
 	};
+}
+
+/**
+ * `text` in at most `width` cells, cut with an ellipsis — without pi-tui's `truncateToWidth`, whose
+ * `\x1b[0m` at the cut would drop the tool box's background for the rest of the line.
+ */
+function fit(text: string, width: number): string {
+	if (width <= 0) return "";
+	if (visibleWidth(text) <= width) return text;
+	if (width <= 1) return "…";
+	let columns = width - 1;
+	let out = `${sliceByColumn(text, 0, columns)}…`;
+	while (visibleWidth(out) > width && columns > 0) out = `${sliceByColumn(text, 0, --columns)}…`;
+	return out;
+}
+
+/**
+ * The compact view of a `plan_next` result: a heading with the counters, the wave one line per row
+ * with its agent, what is left, the call in one line — the whole text is one Ctrl+O away.
+ */
+export function compactStatus(details: PlanNextDetails, width: number, theme: Theme): string[] {
+	const name = details.name ?? basename(details.plan);
+	const done = details.wave.done.length;
+	const lines = [
+		`${theme.fg("toolTitle", theme.bold("plan_next "))}${theme.fg("accent", name)} ${theme.fg("muted", `· ${details.status ?? "no status"} · ${done}/${details.rows.length} done · ${details.wave.ready.length} ready · ${details.wave.blocked.length} blocked`)}`,
+	];
+	const label = (text: string, width: number): string => theme.fg("muted", text.padEnd(width));
+	const row = (n: number): { name: string; agent: string } => {
+		const found = details.rows.find((candidate) => candidate.n === n);
+		return { name: found?.name ?? "?", agent: found?.agent ?? "worker" };
+	};
+	// Two cells in, a six-cell label, the row's number (up to three), its agent (8), its name to the edge.
+	const room = width - 2 - 6 - 3 - 8 - 2;
+	details.wave.ready.forEach((n, i) => {
+		const current = row(n);
+		lines.push(`  ${i === 0 ? label(details.mode === "self" ? "ready" : "wave", 6) : " ".repeat(6)}${n} ${theme.fg("accent", current.agent.padEnd(8))} ${theme.fg("dim", fit(current.name, room))}`);
+	});
+	if (details.wave.later.length > 0) lines.push(`  ${label("later", 6)} ${theme.fg("muted", fit(`${details.wave.later.map((n) => `Task ${n}`).join(", ")} (files overlap the wave)`, width - 10))}`);
+	if (details.wave.yours.length > 0) {
+		lines.push(`  ${label("yours", 6)} ${theme.fg("muted", fit(details.wave.yours.map((n) => `${n} — ${row(n).name}`).join(", "), width - 10))}`);
+	}
+	details.wave.blocked.forEach((blocked, i) => {
+		lines.push(`  ${i === 0 ? label("blocked", 7) : " ".repeat(7)} ${theme.fg("warning", String(blocked.row))} ${theme.fg("dim", fit(`— ${blocked.reason}`, width - 2 - 7 - 1 - 3 - 2))}`);
+	});
+	if (details.problems.length > 0) lines.push(`  ${label("problems", 7)} ${theme.fg("dim", `${details.problems.length} — ctrl+o to read them`)}`);
+	// The call only for a plan that may run now; a draft, a finished plan or nothing ready shows its ending.
+	if (details.status === "approved" && details.wave.ready.length > 0 && details.mode !== "self") {
+		const items = details.wave.ready.map((n) => `${n} ${row(n).agent}`).join(", ");
+		lines.push(`  ${label("call", 6)} ${theme.fg("dim", fit(`subagent({ tasks: [ ${details.wave.ready.length} items: ${items} ] })`, width - 30))}  ${theme.fg("muted", "· ctrl+o to expand")}`);
+	} else {
+		lines.push(`  ${theme.fg("dim", fit(details.ending.split("\n")[0] ?? "", width - 2))}`);
+	}
+	return lines.map((line) => fit(line, width));
 }
 
 type UiContext = Pick<ExtensionContext, "hasUI" | "ui">;
@@ -714,6 +790,17 @@ export default function flow(pi: ExtensionAPI): void {
 				return { content: [{ type: "text", text: `No active plan and no \`plan\` given. Plans: ${planNames(ctx.cwd)}` }], details: undefined };
 			}
 			return planNext(path);
+		},
+
+		// Collapsed: the compact view, the whole text one Ctrl+O away. Expanded: the whole text, wrapped, dim.
+		renderResult(result, { expanded }, theme) {
+			const text = result.content[0]?.type === "text" ? result.content[0].text : "(no output)";
+			if (expanded) {
+				return { render: (width: number) => text.split("\n").flatMap((line) => wrapTextWithAnsi(theme.fg("dim", line), Math.max(8, width - 2))), invalidate: () => {} };
+			}
+			const details = result.details;
+			if (!details) return new Text(theme.fg("dim", text), 0, 0);
+			return { render: (width: number) => compactStatus(details, width, theme), invalidate: () => {} };
 		},
 	});
 }

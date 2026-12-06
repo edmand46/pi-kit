@@ -43,12 +43,12 @@ import {
 	type UsageRecord,
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, Markdown, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, Container, Markdown, Spacer, Text, visibleWidth } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
 import { applyEvent, createRunningResult, emptyUsage, launchPiped, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
 import { taskRowOf, taskTitles } from "./task.ts";
-import { ACTIVITY_WIDTH, BAR_WIDTH, costText, durationText, elapsedText, isFailed, overall, overallCells, type Row, rowsOf, TITLE_WIDTH } from "./view.ts";
+import { ACTIVITY_WIDTH, BAR_WIDTH, costText, cut, durationText, elapsedText, isFailed, overall, overallCells, type Row, rowsOf, TITLE_WIDTH } from "./view.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
@@ -400,6 +400,15 @@ export function expandPlanTask(spec: string | undefined, task: string, cwd: stri
 	return text.join("\n");
 }
 
+/** The task as the child reads it and the row titles it: a `Task N` reference expanded from the plan, anything else as given — never a throw. */
+export function expandedTask(spec: string | undefined, task: string, cwd: string): string {
+	try {
+		return expandPlanTask(spec, task, cwd) ?? task;
+	} catch {
+		return task;
+	}
+}
+
 /** Why a `Task N` reference cannot be expanded from the plan at `spec`: `undefined` when it can, or is no reference. */
 function planTaskError(spec: string | undefined, task: string | undefined, cwd: string): string | undefined {
 	if (!task) return undefined;
@@ -498,16 +507,20 @@ async function runSingleAgent(
 
 	const args = buildPiArgs(agent, dispatchDefaults);
 	const model = agent.model ?? dispatchDefaults.model;
+	// A `Task N` reference to a plan's section arrives expanded — for the child's prompt and for the
+	// row's title alike (`Task 1 — Add the reviewer…`, not `Task 1`). The gate has already rejected a
+	// reference the plan lacks; a plan changed since keeps the reference as the title, not a failure.
+	const taskText = expandedTask(options.spec, task, effectiveCwd);
 
 	let tmpPromptDir: string | null = null;
 	let tmpPromptPath: string | null = null;
-	const currentResult = createRunningResult(agentName, task, {
+	const currentResult = createRunningResult(agentName, taskText, {
 		agentSource: agent.source,
 		model,
 		thinking: agent.model ? agent.thinking : (agent.thinking ?? dispatchDefaults.thinkingLevel),
 		step,
 		spec: options.spec,
-		taskRow: taskRowOf(task),
+		taskRow: taskRowOf(task) ?? taskRowOf(taskText),
 	});
 
 	const report: OnChildUpdate = (child) => {
@@ -532,8 +545,6 @@ async function runSingleAgent(
 			return currentResult;
 		}
 
-		// A `Task N` reference to a plan's section arrives expanded; anything else is the task as given.
-		const taskText = expandPlanTask(options.spec, task, effectiveCwd) ?? task;
 		args.push(options.spec ? `Spec: ${path.resolve(effectiveCwd, options.spec)}\n\nTask: ${taskText}` : `Task: ${taskText}`);
 		report(currentResult);
 
@@ -1040,35 +1051,23 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 	// The bar as a thin rule: filled cells in the row's color, empty ones as a dim track.
 	const barText = (cells: string, color: string): string =>
 		cells.match(/[#>]+|\.+/g)?.map((run) => (run[0] === "." ? theme.fg("dim", "─".repeat(run.length)) : theme.fg(color as ThemeColor, "━".repeat(run.length)))).join("") ?? "";
-	/** `text` in exactly `width` cells, by display width: cut with an ellipsis, or padded. */
-	const fit = (text: string, width: number): string => truncateToWidth(text, width, "…", true);
 	const factsOf = (row: Row): string => `${elapsedText(row.elapsedMs)}${row.calls ? ` · ${row.calls} calls` : ""}${row.cost ? ` · ${costText(row.cost)}` : ""}`;
-	/**
-	 * The columns the rows share, so they line up: bar · icon · agent (8) · title · activity · facts.
-	 * Each column is as wide as the longest of its texts — no gap to speak of under a short "done" —
-	 * within the narrowest row's room; the title keeps at least TITLE_MIN, the activity goes first.
-	 */
+	// A row, bar · icon · agent (8) · title · activity · facts, sized on its own: the title takes what
+	// its activity leaves, and the facts follow at once — no shared columns, so a short "done" beside
+	// a long command leaves no hole; the title keeps at least TITLE_MIN, the activity goes first.
 	const TITLE_MIN = 12;
-	const columns = (rows: Row[], width: number): { titleW: number; activityW: number } => {
-		const room = Math.min(...rows.map((row) => width - BAR_WIDTH - 2 - 8 - 1 - factsOf(row).length - 4));
-		const longest = (texts: string[]): number => Math.max(0, ...texts.map((text) => visibleWidth(text)));
-		let activityW = Math.min(ACTIVITY_WIDTH, longest(rows.map((row) => row.activity)), Math.max(0, room - TITLE_MIN - 1));
+	const rowLine = (row: Row, width: number): string => {
+		const room = width - BAR_WIDTH - 2 - 8 - 1 - factsOf(row).length - 4;
+		let activityW = Math.min(ACTIVITY_WIDTH, visibleWidth(row.activity), Math.max(0, room - TITLE_MIN - 2));
 		if (activityW < 4) activityW = 0;
-		const titleW = Math.max(0, Math.min(TITLE_WIDTH, room - activityW - 1, longest(rows.map((row) => row.title))));
-		return { titleW, activityW };
-	};
-	const rowLine = (row: Row, cols: { titleW: number; activityW: number }): string => {
-		const activity = cols.activityW > 0 ? ` ${theme.fg("dim", fit(row.activity, cols.activityW))}` : "";
+		const titleW = Math.max(0, Math.min(TITLE_WIDTH, room - activityW - 2));
+		const activity = activityW > 0 ? `  ${theme.fg("dim", cut(row.activity, activityW))}` : "";
 		return (
-			`${barText(row.cells, row.color)} ${theme.fg(row.color as ThemeColor, row.icon)} ${theme.fg("toolTitle", theme.bold(row.agent.padEnd(8)))} ${fit(row.title, cols.titleW)}${activity} ` +
+			`${barText(row.cells, row.color)} ${theme.fg(row.color as ThemeColor, row.icon)} ${theme.fg("toolTitle", theme.bold(row.agent.padEnd(8)))} ${cut(row.title, titleW)}${activity} ` +
 			theme.fg("dim", `· ${factsOf(row)}`)
 		);
 	};
-	const lines = (results: SingleResult[], now: number, width: number): string[] => {
-		const rows = rowsOf(results, now);
-		const cols = columns(rows, width);
-		return rows.map((row) => rowLine(row, cols));
-	};
+	const lines = (results: SingleResult[], now: number, width: number): string[] => rowsOf(results, now).map((row) => rowLine(row, width));
 	const live = (now: number, width: number): string[] => {
 		const share = overall(details.results, undefined, now);
 		// The overall bar sits in the header, so the view is a line and one row per child.

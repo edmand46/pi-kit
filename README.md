@@ -209,8 +209,10 @@ runs the child on the dispatching session's model.
   green once done, red once failed, empty while pending, a block running along it while it works —
   with the agent, the task, what it is doing now, the time and the number of calls, under an
   overall bar with the settled share; it ticks once a second, and the footer's status line says
-  `subagent 2/4 done · 2 running`. Once the run is over the rows stay as a summary above each
-  child's report.
+  `subagent 2/4 done · 2 running`. A row is compact: its title as long as fits — for a `Task N`
+  reference, the section's heading — then the status or the current call, then the time and the
+  calls, with no padding between them, so a short `done` beside a long command leaves no hole. Once
+  the run is over the rows stay as a summary above each child's report.
 
 ### `log-style`
 
@@ -286,7 +288,7 @@ a second nudge in the same run is left alone.
 | Module | What it does |
 | --- | --- |
 | `extensions/flow.ts` | Parses the Tasks table of a plan in `.pikit/plans`, computes the next wave — rows whose `Depends on` are done and whose `Files` do not overlap, at most 4 — and hands the model the exact `subagent` call; while a plan is active, every run's system prompt says so and the footer counts the rows done |
-| `plan_next` | The read-only tool the model calls before each step: the row counters, the wave, the call, the table's problems per row; without `plan`, the active plan. The way back after a compaction — everything is recomputed from the file |
+| `plan_next` | The read-only tool the model calls before each step: the row counters, the wave, the call, the table's problems per row; without `plan`, the active plan. The way back after a compaction — everything is recomputed from the file. On screen it is compact — a heading with the counters, the wave one line per row with its agent, the call in one line — and the whole text is one Ctrl+O away |
 | `/flow` | `/flow <plan>` activates a plan (a bare name is a file of `.pikit/plans`) and starts the run; `/flow` shows the status of the active plan; `/flow off` deactivates |
 | `flow.plan` | The session entry that carries the active plan across a reload — a dim `flow: <path>` or `flow: off` line in the transcript |
 | `flow.continue` | The hidden message that continues a text-only turn with a wave ready, once per run, with the wave's call; its transcript line is the dim `flow: wave Task 2, Task 3 ready — nudging` |

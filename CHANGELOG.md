@@ -27,9 +27,14 @@
 - The last row marked — `status: done` is written by the extension; nothing else is — and the plan then stops being
   active, so no later run pays a `plan_next` for it; `/flow` on a finished plan refuses to wake it
 - swarm's policy names the way in: plan → approve → flow runs it
+- `plan_next` on screen is compact — a heading with the counters, the wave one line per row with its agent, the call in
+  one line — and the whole text is one Ctrl+O away; the wave in the text is one line per row too, without a `Path:` line
 
 ### subagent
 - `task: "Task N"` with a plan `spec` expands into that row's `### Task N` section plus the plan's Context; a missing section is an error
+- A row is compact and even: its title is the section's heading for a `Task N` reference, the status and the facts follow
+  it with no padding between them — no hole beside a long command — and no cut leaves a reset inside the line, which
+  dropped the tool box's background for the rest of it (the black stripe of a row with a long command)
 - `npm test` runs green inside a child: a worker's acceptance check inherits `PIKIT_SUBAGENT`, and the harness now clears it
   for itself while the children keep it — the first dogfood run had to tell its children to test in a plain shell
 - `/flow <name>.md` resolves under `.pikit/plans`, like a bare name

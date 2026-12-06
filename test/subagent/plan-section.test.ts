@@ -156,6 +156,9 @@ test("integration: a `Task N` reference reaches the child as the section and its
 		assert.ok(prompt.includes(FIRST_BODY), "the section body, verbatim");
 		assert.ok(prompt.endsWith(`Context (from the plan):\n${CONTEXT_LINE}`), "the Context closes the prompt");
 		assert.match(mock.session.getLastAssistantText() ?? "", /worker is done/);
+		const result = mock.session.sessionManager.getEntries().find((entry) => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "subagent");
+		const details = (result as { message?: { details?: { results?: Array<{ task?: string }> } } } | undefined)?.message?.details;
+		assert.match(String(details?.results?.[0]?.task ?? ""), /^Task 1 — First\n/, "the row's title is the section's heading, not the bare reference");
 	} finally {
 		await close();
 	}

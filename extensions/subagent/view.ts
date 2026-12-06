@@ -3,7 +3,7 @@
  * each with its own bar. Pure functions over the results, so the renderer
  * only colors what they return.
  */
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import { sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
 import type { SingleResult } from "./child.ts";
 import { taskTitle, taskTitles } from "./task.ts";
 
@@ -94,7 +94,21 @@ export function overall(results: SingleResult[], startedAt: number | undefined, 
 	};
 }
 
-const cut = (text: string, width: number): string => truncateToWidth(text, width, "…");
+/**
+ * `text` in at most `width` cells, by display width, cut with an ellipsis. Not pi-tui's
+ * `truncateToWidth`: that one closes the cut with `\x1b[0m`, a reset that also drops the tool
+ * box's background for the rest of the line — the uneven fill of a row with a long title.
+ */
+export function cut(text: string, width: number): string {
+	if (width <= 0) return "";
+	if (visibleWidth(text) <= width) return text;
+	if (width <= 1) return "…";
+	// A wide glyph at the cut may take the boundary column with it: step back until the line fits.
+	let columns = width - 1;
+	let out = `${sliceByColumn(text, 0, columns)}…`;
+	while (visibleWidth(out) > width && columns > 0) out = `${sliceByColumn(text, 0, --columns)}…`;
+	return out;
+}
 
 export function rowOf(result: SingleResult, now: number): Row {
 	const failed = isFailed(result);
