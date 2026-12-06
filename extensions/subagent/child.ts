@@ -1,8 +1,7 @@
 /**
- * How one child runs and how its stream updates its result. Two launches:
- * piped (`pi` spawned directly, its stdout read here) and Herdr (`hc run`,
- * the child a core terminal; its stream read back from the file `tee` writes
- * and its end from `hc get`). Both feed the same `applyEvent`.
+ * How one child runs — `pi` spawned directly, its stdout read here — and how
+ * its stream updates its result (`applyEvent`), which is what the parent's
+ * live view draws.
  */
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -10,11 +9,26 @@ import * as path from "node:path";
 import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { Message } from "@earendil-works/pi-ai";
 import type { AgentSource } from "./agents.ts";
-import { buildHerdrArgv, hcExec, hcName, herdrMode, parseHcGet, parseHcRun, summarizeCall, type HerdrKeep } from "./herdr.ts";
-import type { CallState, ChildStatus, UsageState } from "./state-file.ts";
+import { summarizeCall } from "./task.ts";
+
+export type ChildStatus = "pending" | "running" | "completed" | "failed" | "aborted";
+export interface CallState {
+	name: string;
+	/** The tool's name and the argument that names its target, on one line. */
+	summary: string;
+	status: "running" | "ok" | "error";
+	durationMs?: number;
+}
+export interface UsageState {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	cost: number;
+	turns: number;
+}
 
 const MAX_CALLS = 60;
-const HERDR_POLL_MS = 300;
 
 export interface SingleResult {
 	agent: string;
@@ -34,8 +48,6 @@ export interface SingleResult {
 	errorMessage?: string;
 	terminationSignal?: NodeJS.Signals;
 	step?: number;
-	/** The Herdr terminal showing this child, when it runs as one. */
-	terminal: string | null;
 	startedAt?: number;
 	endedAt?: number;
 	/** Recent tool calls, oldest first; the live ones are `running`. */
@@ -80,7 +92,6 @@ export function createRunningResult(
 		model: options.model,
 		thinking: options.thinking,
 		step: options.step,
-		terminal: null,
 		startedAt: Date.now(),
 		calls: [],
 	};
@@ -212,130 +223,6 @@ export function launchPiped(
 		if (signal) {
 			if (signal.aborted) abortProcess();
 			else signal.addEventListener("abort", abortProcess, { once: true });
-		}
-	});
-	return { outcome, aborted: () => wasAborted };
-}
-
-export interface HerdrLaunch {
-	herdr: NonNullable<ReturnType<typeof herdrMode>>;
-	runId: string;
-	index: number;
-	/** The run's terminal names by child: the agent and the task's title. */
-	names?: string[];
-	/** What becomes of the terminals once the run is over. */
-	keep?: HerdrKeep;
-	/** The directory the events file lives in; removed by the caller. */
-	eventsDir: string;
-	previewPath: string;
-	nodePath: string;
-	/** Forwarded to the child: the core spawns it, so the parent's environment is not inherited. */
-	env: Record<string, string>;
-}
-
-/**
- * The Herdr launch: `hc run` makes the child a core terminal; its events are
- * tailed from the file `tee` writes and its end read from `hc get`. Resolves
- * with undefined when `hc` could not start it, so the caller falls back to
- * the piped launch.
- */
-export function launchHerdr(
-	result: SingleResult,
-	invocation: { command: string; args: string[] },
-	cwd: string,
-	agent: string,
-	spec: HerdrLaunch,
-	signal: AbortSignal | undefined,
-	onUpdate: OnChildUpdate,
-): { outcome: Promise<ProcessOutcome | undefined>; aborted: () => boolean } {
-	let wasAborted = false;
-	const eventsPath = path.join(spec.eventsDir, `child-${spec.index}-${spec.runId}.jsonl`);
-	const argv = buildHerdrArgv({
-		hc: spec.herdr.hc,
-		name: spec.names?.[spec.index - 1] ?? hcName(agent, spec.index, spec.runId),
-		cwd,
-		agent,
-		runId: spec.runId,
-		taskRow: result.taskRow,
-		rm: spec.keep === "never",
-		piInvocation: invocation,
-		eventsPath,
-		previewPath: spec.previewPath,
-		nodePath: spec.nodePath,
-		env: spec.env,
-	});
-	let settled = false;
-	const outcome = new Promise<ProcessOutcome | undefined>(async (resolve) => {
-		const settle = (value: ProcessOutcome | undefined) => {
-			if (settled) return;
-			settled = true;
-			resolve(value);
-		};
-		const hc = spec.herdr.hc;
-		let address: string | undefined;
-		try {
-			const started = await new Promise<{ code: number | null; stdout: string; stderr: string }>((done) => {
-				const child = spawn(argv[0], argv.slice(1), { cwd, stdio: ["ignore", "pipe", "pipe"] });
-				const stdout: string[] = [];
-				const stderr: string[] = [];
-				child.stdout.on("data", (data) => stdout.push(data.toString()));
-				child.stderr.on("data", (data) => stderr.push(data.toString()));
-				child.on("error", (error) => done({ code: null, stdout: stdout.join(""), stderr: error.message }));
-				child.on("close", (code) => done({ code, stdout: stdout.join(""), stderr: stderr.join("") }));
-			});
-			const run = parseHcRun(started.stdout);
-			if (!("address" in run)) {
-				result.stderr += `hc run: ${run.error}${started.stderr ? ` · ${started.stderr.trim()}` : ""}\n`;
-				return settle(undefined);
-			}
-			address = run.address;
-			result.terminal = address;
-			onUpdate(result);
-
-			let offset = 0;
-			let buffer = "";
-			const tail = async () => {
-				let text: string;
-				try {
-					text = await fs.promises.readFile(eventsPath, "utf8");
-				} catch {
-					return;
-				}
-				if (text.length <= offset) return;
-				const fresh = text.slice(offset);
-				offset = text.length;
-				const lines = fresh.split("\n");
-				lines[0] = buffer + lines[0];
-				buffer = lines.pop() ?? "";
-				for (const line of lines) {
-					if (!line.trim()) continue;
-					try {
-						applyEvent(result, JSON.parse(line) as JsonAgentSessionEvent);
-						onUpdate(result);
-					} catch {
-						/* not an event line */
-					}
-				}
-			};
-			for (;;) {
-				await tail();
-				const state = await hcExec(hc, ["get", address], cwd).then((r) => parseHcGet(r.stdout)).catch(() => undefined);
-				if (signal?.aborted) {
-					wasAborted = true;
-					await hcExec(hc, ["kill", address], cwd).catch(() => undefined);
-					await tail();
-					return settle({ code: null, signal: "SIGTERM" });
-				}
-				if (state?.state === "finished") {
-					await tail();
-					return settle({ code: state.exit_code, signal: null });
-				}
-				await new Promise((wait) => setTimeout(wait, HERDR_POLL_MS));
-			}
-		} catch (error) {
-			result.stderr += `${error instanceof Error ? error.message : String(error)}\n`;
-			if (address) await hcExec(hc, ["kill", address], cwd).catch(() => undefined);
-			return settle(undefined);
 		}
 	});
 	return { outcome, aborted: () => wasAborted };

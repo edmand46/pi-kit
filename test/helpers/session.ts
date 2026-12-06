@@ -112,8 +112,6 @@ export async function createMockSession(options: MockSessionOptions): Promise<Mo
 	const agentDir = mkdtempSync(join(tmpdir(), "pi-kit-agent-"));
 	// Extensions read their config through getAgentDir() (PI_CODING_AGENT_DIR); keep them off the real ~/.pi/agent.
 	process.env.PI_CODING_AGENT_DIR = agentDir;
-	// Children spawn piped in tests, never as Herdr terminals, whatever terminal runs them.
-	process.env.PIKIT_SUBAGENT_HERDR = "0";
 	if (options.glmConfig) writeFileSync(join(agentDir, "glm.json"), JSON.stringify(options.glmConfig));
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null });
 	const baseUrl = `${options.server.url}/api/coding/paas/v4`;

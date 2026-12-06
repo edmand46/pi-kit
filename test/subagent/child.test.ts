@@ -1,0 +1,47 @@
+/**
+ * A child's live view: what a tool call targets, the plan row a task
+ * implements, and how the child's event stream updates its result.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { applyEvent, createRunningResult } from "../../extensions/subagent/child.ts";
+import { summarizeCall, taskRowOf, taskTitle } from "../../extensions/subagent/task.ts";
+
+test("summarizeCall names the tool and what it targets", () => {
+	assert.equal(summarizeCall("read", { path: "src/a.ts", offset: 3 }), "read src/a.ts");
+	assert.equal(summarizeCall("bash", { command: "npm test 2>&1 | head" }), "bash npm test 2>&1 | head");
+	assert.equal(summarizeCall("grep", { pattern: "TODO", path: "src" }), "grep TODO");
+	assert.equal(summarizeCall("todo", { tasks: [] }), "todo");
+	assert.equal(summarizeCall("write", { path: "x".repeat(80) }), `write ${"x".repeat(59)}…`);
+});
+
+test("taskRowOf finds the plan row a task text implements; taskTitle its heading or first line", () => {
+	assert.equal(taskRowOf("### Task 3 — Ship it\n\nDo it."), 3);
+	assert.equal(taskRowOf("#### Task 12: name"), 12);
+	assert.equal(taskRowOf("just a task"), undefined);
+	assert.equal(taskTitle("### Task 2 — Rewrite the status line\n\nBody."), "Task 2 — Rewrite the status line");
+	assert.equal(taskTitle("just one line\nmore"), "just one line");
+});
+
+test("applyEvent: messages and usage as before, plus the live tool calls with their outcome and time", () => {
+	const result = createRunningResult("explorer", "look around");
+	applyEvent(result, { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: { path: "src/a.ts" } } as never);
+	assert.equal(result.calls.length, 1);
+	assert.equal(result.lastCall?.summary, "read src/a.ts");
+	assert.equal(result.lastCall?.status, "running");
+	applyEvent(result, { type: "tool_execution_start", toolCallId: "c2", toolName: "bash", args: { command: "ls" } } as never);
+	applyEvent(result, { type: "tool_execution_end", toolCallId: "c2", toolName: "bash", result: { content: [] }, isError: true } as never);
+	assert.equal(result.calls[1].status, "error");
+	assert.equal(result.calls[0].status, "running", "the first call is still out");
+	applyEvent(result, { type: "tool_execution_end", toolCallId: "c1", toolName: "read", result: { content: [] }, isError: false } as never);
+	assert.equal(result.calls[0].status, "ok");
+	assert.equal(typeof result.calls[0].durationMs, "number");
+	const usage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.01 } };
+	applyEvent(result, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Found it in src/a.ts" }], usage, model: "glm-5.4", provider: "zai", stopReason: "stop" } } as never);
+	assert.equal(result.usage.turns, 1);
+	assert.equal(result.usage.cost, 0.01);
+	assert.equal(result.model, "glm-5.4");
+	assert.equal(result.lastText, "Found it in src/a.ts");
+	applyEvent(result, { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "x" } } as never);
+	assert.equal(result.messages.length, 1, "other events change nothing");
+});

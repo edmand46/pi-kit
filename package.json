@@ -1,6 +1,6 @@
 {
   "name": "pi-kit",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "My pi setup as one package: zero-config GLM tuning for Z.ai models with a router between GLM-5.4 and GLM-5.3-flash, subagents that work from an approved plan, bottom chrome, idle compaction and skills.",
   "type": "module",
   "keywords": [
@@ -46,8 +46,6 @@
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.ts\"",
-    "check": "tsc --noEmit -p tsconfig.json",
-    "herdr:install": "rm -rf ~/.config/herdr-app/mods/pi-swarm && cp -R herdr/pi-swarm ~/.config/herdr-app/mods/pi-swarm && herdr-app check ~/.config/herdr-app/mods/pi-swarm",
-    "swarm:demo": "node herdr/pi-swarm/demo.mjs"
+    "check": "tsc --noEmit -p tsconfig.json"
   }
 }

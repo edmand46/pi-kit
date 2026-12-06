@@ -24,7 +24,6 @@ test("fresh install: pi -e <package> with only an API key → glm-auto routed to
 	writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ zai: { type: "api_key", key: "mock-key" } }));
 	const env: NodeJS.ProcessEnv = { ...process.env, PI_CODING_AGENT_DIR: agentDir };
 	delete env.PIKIT_SUBAGENT;
-	env.PIKIT_SUBAGENT_HERDR = "0";
 	const out: string[] = [];
 	const err: string[] = [];
 	const code = await new Promise<number | null>((resolve) => {

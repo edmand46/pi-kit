@@ -14,7 +14,7 @@ scheduled prompts and the skills I work with.
 | | Name | What it does |
 | --- | --- | --- |
 | Extension | [`glm`](#glm) | Tuning for Z.ai GLM models: a router between two models or efforts, thinking guard, continue, microcompact, doom-loop reminder, zero-config setup |
-| Extension | [`subagent`](#subagent) | Delegates to an isolated headless `pi`: `explorer`, `worker` and `solver`, the last two only from an approved plan; inside Herdr every child is a terminal of its own |
+| Extension | [`subagent`](#subagent) | Delegates to an isolated headless `pi`: `explorer`, `worker` and `solver`, the last two only from an approved plan, with a progress bar per child while they work |
 | Extension | [`log-style`](#log-style) | One compact line per tool call, the diff under edits and writes, a codemode row |
 | Extension | [`bottom`](#bottom) | Bottom chrome: a dashboard, a framed editor and a status footer |
 | Extension | [`idle-compact`](#idle-compact) | Compacts the session when you leave it alone, while the prompt cache is still hot |
@@ -28,7 +28,6 @@ scheduled prompts and the skills I work with.
 | Skill | [`frontend-design`](#skills) | Aesthetic direction, typography, palette, layout and motion |
 | Beside it | [`Companion packages`](#companion-packages) | rpiv-todo, rpiv-ask-user-question, rpiv-advisor, pi-web-access |
 | Beside it | [`config/`](#configuration) | A copy of `~/.pi/agent`, so a new machine can be rebuilt from here |
-| Beside it | [`pi-swarm`](#herdr) | A mod for the Herdr desktop app: a run as a live graph of tasks and agents |
 
 ## Install
 
@@ -202,20 +201,12 @@ runs the child on the dispatching session's model.
   the agent's name as note), so the footer and `/session` count it.
 - **Modes.** `single` (agent + task), `parallel` (up to 4 at once) and `chain` come from the
   example; pi-kit's flow uses single and parallel only.
-- **Herdr.** Inside a Herdr terminal (`HC_TERMINAL_ID` in the environment, `hc` on the PATH) every
-  child runs as a core terminal — `hc run`, with the agent as its parent — named after its agent and
-  its task (`explorer-rewrite-the-status-line`) and labelled `herdr.agent`, `herdr.run` and, from a
-  plan, `herdr.task`, so Herdr lists it as a helper under the agent's tab; `terminal.peek` shows a
-  live digest of its work (the task, each tool call and its outcome, the text as it streams;
-  `extensions/subagent/preview.mjs`) and `hc kill` ends it. While the children work the parent
-  reports itself as working on them (`2/4 done · 1 working`, OSC 7501), which is what Herdr's agents
-  list shows in its row. Once the run is over their terminals are removed — `subagent.herdr.keep` in
-  `settings.json` says otherwise: `"always"` keeps them, `"never"` removes each as it exits
-  (`--rm`); `PIKIT_SUBAGENT_KEEP` overrides both. Outside Herdr, or when `hc` cannot start it, the
-  child is spawned directly, as before. Every run also writes its state to
-  `~/.pi/agent/subagents/<run>.json` — the plan's rows and their dependencies when the tasks
-  implement one, each child's status, current call and usage — for Herdr's `pi-swarm` mod and
-  anything else that wants to draw it; files older than a day are pruned at the next run.
+- **Live view.** While the children work, the tool's row is a progress bar per child — full and
+  green once done, red once failed, empty while pending, a block running along it while it works —
+  with the agent, the task, what it is doing now, the time and the number of calls, under an
+  overall bar with the settled share; it ticks once a second, and the footer's status line says
+  `subagent 2/4 done · 2 running`. Once the run is over the rows stay as a summary above each
+  child's report.
 
 ### `log-style`
 
@@ -364,7 +355,6 @@ rebuilt from here. Copy the files over by hand — nothing restores them automat
 | `bottom.json` | Bottom chrome overrides; every default lives in the code | yes |
 | `web-search.json` | The `pi-web-access` config, with its keys | example only, keys `<redacted>` |
 | `auth.json`, `sessions/`, `models-store.json`, `memory/` | Credentials, chat history, the pi.dev catalog cache, long-term memory | no — they stay on the machine |
-| `subagents/*.json` | The live state of the latest subagent runs, for Herdr's `pi-swarm` mod | no — written by the kit |
 
 Custom providers or models, if I ever add any, would live in `models.json`; that file is not needed
 today.
@@ -497,48 +487,6 @@ override something.
 The `pi-web-access` config is not backed up with its keys:
 [`config/web-search.example.json`](config/web-search.example.json) carries the routing and the model
 with `<redacted>` in both key fields. Fill in your own keys after copying it.
-
-## Herdr
-
-[Herdr](https://herdr.dev) runs terminals and agents as spaces and tabs; inside a Herdr terminal
-pi-kit's subagents become terminals of its own (see [subagent](#subagent)). `herdr/pi-swarm/` is a
-mod for the Herdr desktop app that draws a run as a live graph: the plan's tasks and the agents on
-them — or the children of an ad-hoc call — as cards joined by their dependencies, each card showing
-what its agent is doing now. Click a card to peek at the child's terminal; right-click keeps it as a
-pane. It reads `~/.pi/agent/subagents/*.json` and nothing else. `npm run swarm:demo -- 120` makes a
-pretend run — three dummy Herdr terminals printing a fake digest and a live state file for two
-minutes — to poke at it without a model.
-
-![pi swarm](herdr/pi-swarm/preview.png)
-
-```bash
-npm run herdr:install   # copies the mod into ~/.config/herdr-app/mods and checks it
-```
-
-![the graph](herdr/pi-swarm/preview-graph.png)
-
-![the sidebar list](herdr/pi-swarm/preview.png)
-
-The same mod has a second shape: a section in the left sidebar, in the agents list's own language —
-a "Swarm" header line with the run's progress, its percentage and the spinner where the list has
-its clock, and under it the agents at work as rows shaped like the list's: the agent's tile, the
-task's name, what it is doing, the time, a ring. A row's click peeks that child's terminal at once
-(right-click keeps it as a pane); the header's opens the full graph in a tab. The block is as tall
-as its rows and resizes itself as they come and go; with nothing running it is the header alone.
-That is how it is set up here — a block at the end of the sidebar's lists column:
-
-```json
-{ "id": "swarm", "type": "block", "size": { "px": 34 }, "content": { "mod": "pi-swarm" } }
-```
-
-The graph tab: the plan reads left to right by its dependencies (top to bottom in a narrow panel),
-each card shows the row's status ring, its agent, what it is doing, the terminal, time, calls and
-cost; a hover shows the whole task; the wheel zooms around the pointer, a drag on the background
-pans, `−`/`+`/`fit` reset the view; a card's click peeks its terminal, right-click opens a menu
-(peek, keep as a pane, kill). Keys: `j`/`k` select, `enter` peek, `t` open in a tab, `+`/`-`/`0`
-zoom. Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel the
-first time it sees the folder; from then on the layout decides. The graph's layout and status logic
-is pure (`graph.js`) and tested by pi-kit.
 
 ## Develop
 

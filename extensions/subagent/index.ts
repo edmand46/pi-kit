@@ -32,6 +32,7 @@ import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	type ExtensionAPI,
+	type ExtensionToolContext,
 	formatReadLineRange,
 	getAgentDir,
 	getMarkdownTheme,
@@ -42,41 +43,17 @@ import {
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
-import { Type } from "typebox";
+import { type Static, Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
-import { applyEvent, createRunningResult, emptyUsage, launchHerdr, launchPiped, type HerdrLaunch, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
-import { hcLiveNames, hcNames, herdrKeep, herdrMode, parsePlan, programStatus, taskRowOf, forgetTerminals } from "./herdr.ts";
-import { type ChildState, newRunId, pruneRunStates, type RunState, RunWriter, type TodoItem } from "./state-file.ts";
+import { applyEvent, createRunningResult, emptyUsage, launchPiped, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
+import { taskRowOf } from "./task.ts";
+import { costText, elapsedText, overall, overallCells, type Row, rowsOf } from "./view.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
 const TRUNCATION_NOTICE_RESERVE = 256;
-/** The live digest printed on a Herdr child's terminal; see `preview.mjs`. */
-const PREVIEW_PATH = fileURLToPath(new URL("./preview.mjs", import.meta.url));
-
-/** Environment the child needs from its parent and the Herdr core does not give it. */
-function forwardedEnv(): Record<string, string> {
-	const env: Record<string, string> = {};
-	for (const key of ["PI_CODING_AGENT_DIR", "PIKIT_PI"]) {
-		const value = process.env[key];
-		if (value) env[key] = value;
-	}
-	return env;
-}
-
-/** The todo tool's list, in the state file's shape. */
-function todosOf(details: unknown): TodoItem[] | undefined {
-	const todos = (details as { todos?: unknown } | undefined)?.todos;
-	if (!Array.isArray(todos)) return undefined;
-	return (todos as Array<Record<string, unknown>>).map((todo) => ({
-		id: todo.id == null ? undefined : String(todo.id),
-		text: String(todo.text ?? todo.content ?? todo.title ?? ""),
-		status: String(todo.status ?? (todo.done ? "completed" : "pending")),
-	}));
-}
-
 function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
 	if (count < 10000) return `${(count / 1000).toFixed(1)}k`;
@@ -327,34 +304,6 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 
 type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
 
-/** The parent's latest todo list, for the run's state file; one process, one session. */
-let lastTodos: TodoItem[] | undefined;
-
-/** A result as the state file carries it: the live facts, not the messages. */
-export function toChildState(result: SingleResult): ChildState {
-	const { contextTokens: _contextTokens, ...usage } = result.usage;
-	void _contextTokens;
-	return {
-		index: result.step ?? 0,
-		agent: result.agent,
-		task: result.task,
-		taskRow: result.taskRow,
-		spec: result.spec,
-		status: result.status,
-		terminal: result.terminal,
-		model: result.model,
-		thinking: result.thinking,
-		startedAt: result.startedAt,
-		endedAt: result.endedAt,
-		calls: result.calls.filter((call) => call.status !== "running").length,
-		lastCall: result.lastCall,
-		lastText: result.lastText,
-		finalText: result.status === "completed" ? getFinalOutput(result.messages) : undefined,
-		error: result.errorMessage,
-		usage,
-	};
-}
-
 interface DispatchDefaults {
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
@@ -475,7 +424,7 @@ function createUnstartedResult(
 
 /**
  * One child: the agent resolved, the prompt file written, the task appended, then
- * a launch — Herdr's when the parent runs in a Herdr terminal, else a piped `pi`.
+ * a launch: a piped `pi`.
  * `onUpdate` hears every event of the stream; `onDone` the settled result.
  */
 async function runSingleAgent(
@@ -487,7 +436,7 @@ async function runSingleAgent(
 	signal: AbortSignal | undefined,
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
-	options: { spec?: string; onDone?: (result: SingleResult) => void; herdr?: HerdrLaunch } = {},
+	options: { spec?: string; onDone?: (result: SingleResult) => void } = {},
 ): Promise<SingleResult> {
 	if (signal?.aborted) {
 		return createUnstartedResult(agentName, task, step, "aborted", "Subagent was aborted before starting", options.spec);
@@ -547,18 +496,7 @@ async function runSingleAgent(
 		report(currentResult);
 
 		const invocation = getPiInvocation(args);
-		let launch: { outcome: Promise<ProcessOutcome | undefined>; aborted: () => boolean };
-		if (options.herdr) {
-			launch = launchHerdr(currentResult, invocation, effectiveCwd, agentName, options.herdr, signal, report);
-			const herdrOutcome = await launch.outcome;
-			if (herdrOutcome === undefined) {
-				// hc could not start it: the child runs piped, as outside Herdr.
-				currentResult.terminal = null;
-				launch = launchPiped(currentResult, invocation, effectiveCwd, signal, report);
-			}
-		} else {
-			launch = launchPiped(currentResult, invocation, effectiveCwd, signal, report);
-		}
+		const launch = launchPiped(currentResult, invocation, effectiveCwd, signal, report);
 		const outcome = (await launch.outcome) ?? { code: null, signal: null };
 		const wasAborted = launch.aborted();
 
@@ -644,10 +582,321 @@ const SubagentParams = Type.Object({
 	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process (single mode)" })),
 });
 
+/**
+ * The delegation itself; `execute` wraps it to keep the footer's status line in step.
+ */
+async function executeDelegation(
+	params: Static<typeof SubagentParams>,
+	signal: AbortSignal | undefined,
+	rawOnUpdate: ((partial: AgentToolResult<SubagentDetails>) => void) | undefined,
+	ctx: ExtensionToolContext,
+	pi: ExtensionAPI,
+): Promise<AgentToolResult<SubagentDetails>> {
+	const startedAt = Date.now();
+		// The footer's status line while the children work: `subagent 2/4 done · 2 running`.
+		let lastStatus = "";
+		const onUpdate: typeof rawOnUpdate = (partial) => {
+			rawOnUpdate?.(partial);
+			if (!ctx.hasUI) return;
+			const share = overall(partial.details?.results ?? [], startedAt, Date.now());
+			const text = share.total ? `${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""}` : "";
+			if (text !== lastStatus) {
+				lastStatus = text;
+				ctx.ui.setStatus("subagent", text || undefined);
+			}
+		};
+					if (process.env.PIKIT_SUBAGENT) {
+			return {
+				content: [{ type: "text", text: "Subagents do not spawn subagents. Finish the task yourself and report what is missing in Notes." }],
+				details: { mode: "single", results: [], isError: true },
+			};
+		}
+		const recordChild = (result: SingleResult): void => {
+			for (const record of usageRecords(result.messages, result.agent)) pi.appendUsage(record);
+		};
+		const agentScope = (params.agentScope ?? "user") as AgentScope;
+		const dispatchDefaults: DispatchDefaults = {
+			model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+			thinkingLevel: ctx.thinkingLevel,
+		};
+		const discovery = discoverAgents(ctx.cwd, agentScope);
+		const agents = discovery.agents;
+		const confirmProjectAgents = params.confirmProjectAgents ?? true;
+
+		const hasChain = (params.chain?.length ?? 0) > 0;
+		const hasTasks = (params.tasks?.length ?? 0) > 0;
+		const hasSingle = Boolean(params.agent && params.task);
+		const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle);
+
+		const makeDetails =
+			(mode: "single" | "parallel" | "chain", forceError = false) =>
+			(results: SingleResult[]): SubagentDetails => ({
+				mode,
+				results,
+				isError: forceError || results.some(isFailedResult),
+			});
+
+		if (modeCount !== 1) {
+			const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Invalid parameters. Provide exactly one mode.\nAvailable agents: ${available}`,
+					},
+				],
+				details: makeDetails("single", true)([]),
+			};
+		}
+
+		const resolvedChain = (params.chain ?? []).map((step) =>
+			resolveAgent(ctx.cwd, agentScope, step.agent, step.cwd),
+		);
+		const resolvedTasks = (params.tasks ?? []).map((task) =>
+			resolveAgent(ctx.cwd, agentScope, task.agent, task.cwd),
+		);
+		const resolvedSingle = params.agent ? resolveAgent(ctx.cwd, agentScope, params.agent, params.cwd) : undefined;
+
+		// Agents that implement a plan run only against an approved spec; unknown agents are reported by runSingleAgent.
+		const gated: Array<[ResolvedAgent, string | undefined]> = hasChain
+			? resolvedChain.map((resolved, i) => [resolved, params.chain?.[i]?.spec])
+			: hasTasks
+				? resolvedTasks.map((resolved, i) => [resolved, params.tasks?.[i]?.spec])
+				: resolvedSingle
+					? [[resolvedSingle, params.spec]]
+					: [];
+		for (const [resolved, spec] of gated) {
+			const error = resolved.agent ? specGate(resolved.agent, spec, resolved.cwd) : undefined;
+			if (error) {
+				return { content: [{ type: "text", text: error }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single", true)([]) };
+			}
+		}
+
+		if ((agentScope === "project" || agentScope === "both") && confirmProjectAgents && ctx.hasUI) {
+			let selectedAgents: ResolvedAgent[] = [];
+			if (hasChain) selectedAgents = resolvedChain;
+			else if (hasTasks) selectedAgents = resolvedTasks;
+			else if (resolvedSingle) selectedAgents = [resolvedSingle];
+			const projectAgentsByPath = new Map<string, AgentConfig>();
+			for (const resolved of selectedAgents) {
+				if (resolved.agent?.source === "project") {
+					projectAgentsByPath.set(resolved.agent.filePath, resolved.agent);
+				}
+			}
+
+			const trustedProjectAgentsDir =
+				ctx.isProjectTrusted() && discovery.projectAgentsDir
+					? fs.realpathSync(discovery.projectAgentsDir)
+					: undefined;
+			const projectAgentsRequested = Array.from(projectAgentsByPath.values()).filter(
+				(agent) =>
+					!trustedProjectAgentsDir || fs.realpathSync(path.dirname(agent.filePath)) !== trustedProjectAgentsDir,
+			);
+			if (projectAgentsRequested.length > 0) {
+				const sources = projectAgentsRequested.map((agent) => `- ${agent.name}: ${agent.filePath}`).join("\n");
+				const ok = await ctx.ui.confirm(
+					"Run project-local agents?",
+					`Sources:\n${sources}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
+				);
+				if (!ok) {
+					return {
+						content: [{ type: "text", text: "Canceled: project-local agents not approved." }],
+						details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]),
+					};
+				}
+			}
+		}
+
+		if (params.chain && params.chain.length > 0) {
+			const results: SingleResult[] = [];
+			let previousOutput = "";
+
+			for (let i = 0; i < params.chain.length; i++) {
+				const step = params.chain[i];
+				const taskWithContext = step.task.replace(/\{previous\}/g, previousOutput);
+
+				// Create update callback that includes all previous results
+				const chainUpdate: OnUpdateCallback | undefined = onUpdate
+					? (partial) => {
+							// Combine completed results with current streaming result
+							const currentResult = partial.details?.results[0];
+							if (currentResult) {
+								const allResults = [...results, currentResult];
+								onUpdate({
+									content: partial.content,
+									details: makeDetails("chain")(allResults),
+								});
+							}
+						}
+					: undefined;
+
+				const result = await runSingleAgent(
+					dispatchDefaults,
+					resolvedChain[i],
+					step.agent,
+					taskWithContext,
+					i + 1,
+					signal,
+					chainUpdate,
+					makeDetails("chain"),
+					{ spec: step.spec, onDone: recordChild },
+				);
+				results.push(result);
+
+				const isError = isFailedResult(result);
+				if (isError) {
+					const errorMsg = getResultOutput(result);
+					return {
+						content: [
+							{
+								type: "text",
+								text: truncateModelOutput(`Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}`),
+							},
+						],
+						details: makeDetails("chain")(results),
+					};
+				}
+				previousOutput = getFinalOutput(result.messages);
+			}
+			return {
+				content: [
+					{
+						type: "text",
+						text: truncateModelOutput(getFinalOutput(results[results.length - 1].messages) || "(no output)"),
+					},
+				],
+				details: makeDetails("chain")(results),
+			};
+		}
+
+		if (params.tasks && params.tasks.length > 0) {
+			if (params.tasks.length > MAX_PARALLEL_TASKS)
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Too many parallel tasks (${params.tasks.length}). Max is ${MAX_PARALLEL_TASKS}.`,
+						},
+					],
+					details: makeDetails("parallel", true)([]),
+				};
+
+			// Track all results for streaming updates
+			const allResults: SingleResult[] = new Array(params.tasks.length);
+
+			// Initialize placeholder results
+			for (let i = 0; i < params.tasks.length; i++) {
+				allResults[i] = createRunningResult(params.tasks[i].agent, params.tasks[i].task, { spec: params.tasks[i].spec });
+				allResults[i].status = "pending";
+				allResults[i].startedAt = undefined;
+			}
+
+			const emitParallelUpdate = () => {
+				if (onUpdate) {
+					const running = allResults.filter((result) => result.status === "running").length;
+					const pending = allResults.filter((result) => result.status === "pending").length;
+					const done = allResults.length - running - pending;
+					onUpdate({
+						content: [
+							{
+								type: "text",
+								text: `Parallel: ${done}/${allResults.length} done, ${running} running, ${pending} pending...`,
+							},
+						],
+						details: makeDetails("parallel")([...allResults]),
+					});
+				}
+			};
+
+			const results = await mapWithConcurrencyLimit(params.tasks, MAX_CONCURRENCY, async (t, index) => {
+				const result = await runSingleAgent(
+					dispatchDefaults,
+					resolvedTasks[index],
+					t.agent,
+					t.task,
+					undefined,
+					signal,
+					// Per-task update callback
+					(partial) => {
+						if (partial.details?.results[0]) {
+							allResults[index] = partial.details.results[0];
+							emitParallelUpdate();
+						}
+					},
+					makeDetails("parallel"),
+					{ spec: t.spec, onDone: recordChild },
+				);
+				allResults[index] = result;
+				emitParallelUpdate();
+				return result;
+			});
+
+			const successCount = results.filter((r) => !isFailedResult(r)).length;
+			const summaries = results.map((r) => {
+				const output = truncateParallelOutput(getResultOutput(r));
+				const status =
+					isFailedResult(r) && r.stopReason && r.stopReason !== "end"
+						? `${r.status} (${r.stopReason})`
+						: r.status;
+				return `### [${r.agent}] ${status}\n\n${output}`;
+			});
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Parallel: ${successCount}/${results.length} succeeded\n\n${summaries.join("\n\n---\n\n")}`,
+					},
+				],
+				details: makeDetails("parallel")(results),
+			};
+		}
+
+		if (params.agent && params.task && resolvedSingle) {
+			const result = await runSingleAgent(
+				dispatchDefaults,
+				resolvedSingle,
+				params.agent,
+				params.task,
+				undefined,
+				signal,
+				onUpdate,
+				makeDetails("single"),
+				{ spec: params.spec, onDone: recordChild },
+			);
+			const isError = isFailedResult(result);
+			if (isError) {
+				const errorMsg = getResultOutput(result);
+				return {
+					content: [
+						{
+							type: "text",
+							text: truncateModelOutput(`Agent ${result.stopReason || result.status}: ${errorMsg}`),
+						},
+					],
+					details: makeDetails("single")([result]),
+				};
+			}
+			return {
+				content: [
+					{
+						type: "text",
+						text: truncateModelOutput(getFinalOutput(result.messages) || "(no output)"),
+					},
+				],
+				details: makeDetails("single")([result]),
+			};
+		}
+
+		const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
+		return {
+			content: [{ type: "text", text: `Invalid parameters. Available agents: ${available}` }],
+			details: makeDetails("single", true)([]),
+		};
+}
+
 export default function (pi: ExtensionAPI) {
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
 	pi.on("tool_result", (event) => {
-		if (event.toolName === "todo") lastTodos = todosOf(event.details);
 		if (event.toolName !== "subagent") return;
 		const details = event.details as SubagentDetails | undefined;
 		if (details?.isError) return { isError: true };
@@ -665,359 +914,10 @@ export default function (pi: ExtensionAPI) {
 		parameters: SubagentParams,
 
 		async execute(_toolCallId, params, signal, rawOnUpdate, ctx) {
-			// The run's state, for Herdr's board: written on every update, kept as the run's record.
-			const herdr = herdrMode();
-			const agentDir = getAgentDir();
-			pruneRunStates(agentDir);
-			const runId = newRunId();
-			const eventsDir = herdr ? await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-subagent-events-")) : undefined;
-			const specPath = params.spec ?? params.tasks?.find((task) => task.spec)?.spec ?? params.chain?.find((step) => step.spec)?.spec;
-			let plan: RunState["plan"];
-			if (specPath) {
-				try {
-					plan = parsePlan(fs.readFileSync(path.resolve(ctx.cwd, specPath), "utf8"), specPath);
-				} catch {
-					/* the spec gate reports a missing plan */
-				}
-			}
-			const mode = (params.chain?.length ?? 0) > 0 ? "chain" : (params.tasks?.length ?? 0) > 0 ? "parallel" : "single";
-			const writer = new RunWriter(agentDir, {
-				version: 1,
-				runId,
-				parentSession: ctx.sessionManager.getSessionId(),
-				parentTerminal: herdr?.parentTerminal ?? null,
-				mode,
-				cwd: ctx.cwd,
-				startedAt: Date.now(),
-				plan,
-				todos: lastTodos,
-				children: [],
-			});
-			// Terminal names from each task's title (the plan's, when there is a plan), unique among the live terminals.
-			const titleFor = (task: string) => plan?.tasks.find((row) => row.n === taskRowOf(task))?.title ?? task.split(/\r?\n/, 1)[0].replace(/^#+\s*/, "");
-			const nameTasks: { agent: string; title?: string }[] = params.chain?.length
-				? params.chain.map((step) => ({ agent: step.agent, title: titleFor(step.task) }))
-				: params.tasks?.length
-					? params.tasks.map((task) => ({ agent: task.agent, title: titleFor(task.task) }))
-					: [{ agent: params.agent ?? "", title: titleFor(params.task ?? "") }];
-			const keep = herdrKeep(pi.getSettings());
-			const names = herdr && eventsDir ? hcNames(nameTasks, await hcLiveNames(herdr.hc, ctx.cwd), runId) : [];
-			const herdrLaunch: HerdrLaunch | undefined =
-				herdr && eventsDir ? { herdr, runId, index: 1, eventsDir, previewPath: PREVIEW_PATH, nodePath: process.execPath, env: forwardedEnv(), names, keep } : undefined;
-			let lastStatus = "";
-			const onUpdate: typeof rawOnUpdate = (partial) => {
-				rawOnUpdate?.(partial);
-				writer.update((state) => {
-					const details = partial.details as SubagentDetails | undefined;
-					if (details) state.children = details.results.map((result, index) => ({ ...toChildState(result), index: index + 1 }));
-					state.todos = lastTodos;
-				});
-				// Herdr's agents list shows the parent as working on its children: `2/4 done · 1 working`.
-				const results = (partial.details as SubagentDetails | undefined)?.results ?? [];
-				const working = results.filter((result) => result.status === "running").length;
-				const done = results.filter((result) => result.status === "completed" || result.status === "failed").length;
-				const status = results.length ? `${done}/${results.length} done · ${working} working` : "";
-				if (herdr && ctx.hasUI && status && status !== lastStatus && process.stdout.isTTY) {
-					lastStatus = status;
-					process.stdout.write(programStatus(status));
-				}
-			};
 			try {
-			if (process.env.PIKIT_SUBAGENT) {
-				return {
-					content: [{ type: "text", text: "Subagents do not spawn subagents. Finish the task yourself and report what is missing in Notes." }],
-					details: { mode: "single", results: [], isError: true },
-				};
-			}
-			const recordChild = (result: SingleResult): void => {
-				for (const record of usageRecords(result.messages, result.agent)) pi.appendUsage(record);
-			};
-			const agentScope = (params.agentScope ?? "user") as AgentScope;
-			const dispatchDefaults: DispatchDefaults = {
-				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
-				thinkingLevel: ctx.thinkingLevel,
-			};
-			const discovery = discoverAgents(ctx.cwd, agentScope);
-			const agents = discovery.agents;
-			const confirmProjectAgents = params.confirmProjectAgents ?? true;
-
-			const hasChain = (params.chain?.length ?? 0) > 0;
-			const hasTasks = (params.tasks?.length ?? 0) > 0;
-			const hasSingle = Boolean(params.agent && params.task);
-			const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle);
-
-			const makeDetails =
-				(mode: "single" | "parallel" | "chain", forceError = false) =>
-				(results: SingleResult[]): SubagentDetails => ({
-					mode,
-					results,
-					isError: forceError || results.some(isFailedResult),
-				});
-
-			if (modeCount !== 1) {
-				const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Invalid parameters. Provide exactly one mode.\nAvailable agents: ${available}`,
-						},
-					],
-					details: makeDetails("single", true)([]),
-				};
-			}
-
-			const resolvedChain = (params.chain ?? []).map((step) =>
-				resolveAgent(ctx.cwd, agentScope, step.agent, step.cwd),
-			);
-			const resolvedTasks = (params.tasks ?? []).map((task) =>
-				resolveAgent(ctx.cwd, agentScope, task.agent, task.cwd),
-			);
-			const resolvedSingle = params.agent ? resolveAgent(ctx.cwd, agentScope, params.agent, params.cwd) : undefined;
-
-			// Agents that implement a plan run only against an approved spec; unknown agents are reported by runSingleAgent.
-			const gated: Array<[ResolvedAgent, string | undefined]> = hasChain
-				? resolvedChain.map((resolved, i) => [resolved, params.chain?.[i]?.spec])
-				: hasTasks
-					? resolvedTasks.map((resolved, i) => [resolved, params.tasks?.[i]?.spec])
-					: resolvedSingle
-						? [[resolvedSingle, params.spec]]
-						: [];
-			for (const [resolved, spec] of gated) {
-				const error = resolved.agent ? specGate(resolved.agent, spec, resolved.cwd) : undefined;
-				if (error) {
-					return { content: [{ type: "text", text: error }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single", true)([]) };
-				}
-			}
-
-			if ((agentScope === "project" || agentScope === "both") && confirmProjectAgents && ctx.hasUI) {
-				let selectedAgents: ResolvedAgent[] = [];
-				if (hasChain) selectedAgents = resolvedChain;
-				else if (hasTasks) selectedAgents = resolvedTasks;
-				else if (resolvedSingle) selectedAgents = [resolvedSingle];
-				const projectAgentsByPath = new Map<string, AgentConfig>();
-				for (const resolved of selectedAgents) {
-					if (resolved.agent?.source === "project") {
-						projectAgentsByPath.set(resolved.agent.filePath, resolved.agent);
-					}
-				}
-
-				const trustedProjectAgentsDir =
-					ctx.isProjectTrusted() && discovery.projectAgentsDir
-						? fs.realpathSync(discovery.projectAgentsDir)
-						: undefined;
-				const projectAgentsRequested = Array.from(projectAgentsByPath.values()).filter(
-					(agent) =>
-						!trustedProjectAgentsDir || fs.realpathSync(path.dirname(agent.filePath)) !== trustedProjectAgentsDir,
-				);
-				if (projectAgentsRequested.length > 0) {
-					const sources = projectAgentsRequested.map((agent) => `- ${agent.name}: ${agent.filePath}`).join("\n");
-					const ok = await ctx.ui.confirm(
-						"Run project-local agents?",
-						`Sources:\n${sources}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
-					);
-					if (!ok) {
-						return {
-							content: [{ type: "text", text: "Canceled: project-local agents not approved." }],
-							details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]),
-						};
-					}
-				}
-			}
-
-			if (params.chain && params.chain.length > 0) {
-				const results: SingleResult[] = [];
-				let previousOutput = "";
-
-				for (let i = 0; i < params.chain.length; i++) {
-					const step = params.chain[i];
-					const taskWithContext = step.task.replace(/\{previous\}/g, previousOutput);
-
-					// Create update callback that includes all previous results
-					const chainUpdate: OnUpdateCallback | undefined = onUpdate
-						? (partial) => {
-								// Combine completed results with current streaming result
-								const currentResult = partial.details?.results[0];
-								if (currentResult) {
-									const allResults = [...results, currentResult];
-									onUpdate({
-										content: partial.content,
-										details: makeDetails("chain")(allResults),
-									});
-								}
-							}
-						: undefined;
-
-					const result = await runSingleAgent(
-						dispatchDefaults,
-						resolvedChain[i],
-						step.agent,
-						taskWithContext,
-						i + 1,
-						signal,
-						chainUpdate,
-						makeDetails("chain"),
-						{ spec: step.spec, onDone: recordChild, herdr: herdrLaunch && { ...herdrLaunch, index: i + 1 } },
-					);
-					results.push(result);
-
-					const isError = isFailedResult(result);
-					if (isError) {
-						const errorMsg = getResultOutput(result);
-						return {
-							content: [
-								{
-									type: "text",
-									text: truncateModelOutput(`Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}`),
-								},
-							],
-							details: makeDetails("chain")(results),
-						};
-					}
-					previousOutput = getFinalOutput(result.messages);
-				}
-				return {
-					content: [
-						{
-							type: "text",
-							text: truncateModelOutput(getFinalOutput(results[results.length - 1].messages) || "(no output)"),
-						},
-					],
-					details: makeDetails("chain")(results),
-				};
-			}
-
-			if (params.tasks && params.tasks.length > 0) {
-				if (params.tasks.length > MAX_PARALLEL_TASKS)
-					return {
-						content: [
-							{
-								type: "text",
-								text: `Too many parallel tasks (${params.tasks.length}). Max is ${MAX_PARALLEL_TASKS}.`,
-							},
-						],
-						details: makeDetails("parallel", true)([]),
-					};
-
-				// Track all results for streaming updates
-				const allResults: SingleResult[] = new Array(params.tasks.length);
-
-				// Initialize placeholder results
-				for (let i = 0; i < params.tasks.length; i++) {
-					allResults[i] = createRunningResult(params.tasks[i].agent, params.tasks[i].task, { spec: params.tasks[i].spec });
-					allResults[i].status = "pending";
-					allResults[i].startedAt = undefined;
-				}
-
-				const emitParallelUpdate = () => {
-					if (onUpdate) {
-						const running = allResults.filter((result) => result.status === "running").length;
-						const pending = allResults.filter((result) => result.status === "pending").length;
-						const done = allResults.length - running - pending;
-						onUpdate({
-							content: [
-								{
-									type: "text",
-									text: `Parallel: ${done}/${allResults.length} done, ${running} running, ${pending} pending...`,
-								},
-							],
-							details: makeDetails("parallel")([...allResults]),
-						});
-					}
-				};
-
-				const results = await mapWithConcurrencyLimit(params.tasks, MAX_CONCURRENCY, async (t, index) => {
-					const result = await runSingleAgent(
-						dispatchDefaults,
-						resolvedTasks[index],
-						t.agent,
-						t.task,
-						undefined,
-						signal,
-						// Per-task update callback
-						(partial) => {
-							if (partial.details?.results[0]) {
-								allResults[index] = partial.details.results[0];
-								emitParallelUpdate();
-							}
-						},
-						makeDetails("parallel"),
-						{ spec: t.spec, onDone: recordChild, herdr: herdrLaunch && { ...herdrLaunch, index: index + 1 } },
-					);
-					allResults[index] = result;
-					emitParallelUpdate();
-					return result;
-				});
-
-				const successCount = results.filter((r) => !isFailedResult(r)).length;
-				const summaries = results.map((r) => {
-					const output = truncateParallelOutput(getResultOutput(r));
-					const status =
-						isFailedResult(r) && r.stopReason && r.stopReason !== "end"
-							? `${r.status} (${r.stopReason})`
-							: r.status;
-					return `### [${r.agent}] ${status}\n\n${output}`;
-				});
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Parallel: ${successCount}/${results.length} succeeded\n\n${summaries.join("\n\n---\n\n")}`,
-						},
-					],
-					details: makeDetails("parallel")(results),
-				};
-			}
-
-			if (params.agent && params.task && resolvedSingle) {
-				const result = await runSingleAgent(
-					dispatchDefaults,
-					resolvedSingle,
-					params.agent,
-					params.task,
-					undefined,
-					signal,
-					onUpdate,
-					makeDetails("single"),
-					{ spec: params.spec, onDone: recordChild, herdr: herdrLaunch },
-				);
-				const isError = isFailedResult(result);
-				if (isError) {
-					const errorMsg = getResultOutput(result);
-					return {
-						content: [
-							{
-								type: "text",
-								text: truncateModelOutput(`Agent ${result.stopReason || result.status}: ${errorMsg}`),
-							},
-						],
-						details: makeDetails("single")([result]),
-					};
-				}
-				return {
-					content: [
-						{
-							type: "text",
-							text: truncateModelOutput(getFinalOutput(result.messages) || "(no output)"),
-						},
-					],
-					details: makeDetails("single")([result]),
-				};
-			}
-
-			const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
-			return {
-				content: [{ type: "text", text: `Invalid parameters. Available agents: ${available}` }],
-				details: makeDetails("single", true)([]),
-			};
+				return await executeDelegation(params, signal, rawOnUpdate, ctx, pi);
 			} finally {
-				writer.end();
-				if (eventsDir) fs.rmSync(eventsDir, { recursive: true, force: true });
-				// `until-end`: the children's terminals go as the run ends; awaited, so a print-mode parent does not exit first.
-				if (herdr && keep === "until-end") {
-					const terminals = writer.state.children.map((child) => child.terminal).filter((terminal): terminal is string => Boolean(terminal));
-					await forgetTerminals(herdr.hc, ctx.cwd, agentDir, runId, terminals);
-				}
+				if (ctx.hasUI) ctx.ui.setStatus("subagent", undefined);
 			}
 		},
 
@@ -1065,12 +965,43 @@ export default function (pi: ExtensionAPI) {
 			return new Text(text, 0, 0);
 		},
 
-		renderResult(result, { expanded }, theme, _context) {
+		renderResult(result, { expanded }, theme, context) {
 			const details = result.details as SubagentDetails | undefined;
 			if (!details || details.results.length === 0) {
 				const text = result.content[0];
 				return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
 			}
+
+			// A bar per child: full once settled, a block running along it while it works, empty while it waits.
+			type ThemeColor = Parameters<typeof theme.fg>[0];
+			const barText = (cells: string, color: string): string => theme.fg(color as ThemeColor, cells.replace(/[#>]/g, "█").replace(/\./g, "░"));
+			const rowLine = (row: Row): string =>
+				`${barText(row.cells, row.color)} ${theme.fg(row.color as ThemeColor, row.icon)} ${theme.fg("toolTitle", theme.bold(row.agent.padEnd(8)))} ${row.title.padEnd(44)}` +
+				theme.fg("dim", `${row.activity} · ${elapsedText(row.elapsedMs)}${row.calls ? ` · ${row.calls} calls` : ""}${row.cost ? ` · ${costText(row.cost)}` : ""}`);
+			const live = (now: number): string => {
+				const share = overall(details.results, undefined, now);
+				const head =
+					theme.fg("toolTitle", theme.bold("subagent ")) +
+					theme.fg("accent", details.mode) +
+					theme.fg("muted", ` · ${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""} · ${elapsedText(share.elapsedMs)}`);
+				const bar = barText(overallCells(share), share.failed ? "warning" : share.running ? "accent" : "success") + theme.fg("muted", ` ${Math.round(share.fraction * 100)}%`);
+				return [head, bar, ...rowsOf(details.results, now).map(rowLine)].join("\n");
+			};
+			// While the children work the view ticks once a second, so the running block moves and the times keep.
+			const state = context.state as { timer?: ReturnType<typeof setInterval> };
+			if (context.isPartial) {
+				if (!state.timer) {
+					state.timer = setInterval(() => context.invalidate(), 1000);
+					state.timer.unref?.();
+				}
+				return new Text(live(Date.now()), 0, 0);
+			}
+			if (state.timer) {
+				clearInterval(state.timer);
+				state.timer = undefined;
+			}
+			// Settled: the rows stay as a summary above each child's report.
+			const summary = details.results.length > 1 ? rowsOf(details.results, Date.now()).map(rowLine).join("\n") : "";
 
 			const mdTheme = getMarkdownTheme();
 
@@ -1108,7 +1039,7 @@ export default function (pi: ExtensionAPI) {
 
 				if (expanded) {
 					const container = new Container();
-					let header = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}${r.terminal ? theme.fg("dim", ` · ${r.terminal}`) : ""}`;
+					let header = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}`;
 					if (isRunning) header += ` ${theme.fg("warning", `[${r.status}]`)}${r.lastCall?.summary ? theme.fg("dim", ` ${r.lastCall.summary}`) : ""}`;
 					else if (isError) header += ` ${theme.fg("error", `[${r.stopReason ?? r.status}]`)}`;
 					container.addChild(new Text(header, 0, 0));
@@ -1148,7 +1079,7 @@ export default function (pi: ExtensionAPI) {
 					return container;
 				}
 
-				let text = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}${r.terminal ? theme.fg("dim", ` · ${r.terminal}`) : ""}`;
+				let text = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}`;
 				if (isRunning) text += ` ${theme.fg("warning", `[${r.status}]`)}${r.lastCall?.summary ? theme.fg("dim", ` ${r.lastCall.summary}`) : ""}`;
 				else if (isError) text += ` ${theme.fg("error", `[${r.stopReason ?? r.status}]`)}`;
 				if (isError && r.errorMessage) text += `\n${theme.fg("error", `Error: ${r.errorMessage}`)}`;
@@ -1204,6 +1135,7 @@ export default function (pi: ExtensionAPI) {
 							0,
 						),
 					);
+					if (summary) container.addChild(new Text(summary, 0, 0));
 
 					for (const r of details.results) {
 						const rIcon = resultIcon(r);
@@ -1263,6 +1195,7 @@ export default function (pi: ExtensionAPI) {
 					" " +
 					theme.fg("toolTitle", theme.bold("chain ")) +
 					theme.fg("accent", `${successCount}/${details.results.length} steps`);
+				if (summary) text += `\n${summary}`;
 				for (const r of details.results) {
 					const rIcon = resultIcon(r);
 					const displayItems = getDisplayItems(r.messages);
@@ -1303,6 +1236,7 @@ export default function (pi: ExtensionAPI) {
 							0,
 						),
 					);
+					if (summary) container.addChild(new Text(summary, 0, 0));
 
 					for (const r of details.results) {
 						const rIcon = resultIcon(r);
@@ -1354,6 +1288,7 @@ export default function (pi: ExtensionAPI) {
 
 				// Collapsed view (or still running)
 				let text = `${icon} ${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`;
+				if (summary) text += `\n${summary}`;
 				for (const r of details.results) {
 					const rIcon = resultIcon(r);
 					const displayItems = getDisplayItems(r.messages);

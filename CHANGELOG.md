@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.0] - 2026-12-06
+
+### Herdr is gone; the progress bars stay in pi
+
+- The Herdr integration is removed: children run as piped `pi` processes again, there is no
+  `pi-swarm` mod, no run state file, no `hc run`, no OSC 7501 status, no `subagent.herdr.keep`.
+  Uninstall the mod with `rm -rf ~/.config/herdr-app/mods/pi-swarm` and drop the `swarm` block
+  from the Herdr layout.
+- In its place, inside pi: while the children work, the `subagent` tool's row shows a progress bar
+  per child — full and green once done, red once failed, empty while pending, a block running
+  along it while it works — with the agent, the task, its current call, the time and the call
+  count, under an overall bar with the settled share; it ticks once a second, and the footer's
+  status line reads `subagent 2/4 done · 2 running`. Settled, the rows stay as a summary above
+  each child's report.
+
 ## [1.5.0] - 2026-12-06
 
 ### Herdr: children that read, and clean up after themselves
