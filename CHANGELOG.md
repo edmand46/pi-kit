@@ -15,6 +15,13 @@
 ### grilling, /execute
 - "Execute a plan" and `/execute` are now: call `plan_next`, send exactly what it returned, review, mark
 
+### scoreboard
+- `npm run scoreboard -- --latest` (or a session file): what a plan run cost and where it stumbled, read from the
+  transcript alone — rounds and questions, the user's time in forms, the explorer's facts, the plan's rows and
+  marks, `subagent` calls single or batched, fix-ups, the review per row, turns that ended in text, nudges,
+  compactions, wall, child tokens. Reads only. The first run it measured: 5 rows in 52 minutes, 4 `tasks` calls,
+  no fix-ups, $4.27 in children against $0.23 in facts, 2.6 review actions per row.
+
 ## [1.7.0] - 2026-12-06
 
 ### `/swarm`: delegate before doing
