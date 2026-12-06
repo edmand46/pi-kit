@@ -11,6 +11,9 @@
 
 ### subagent
 - `task: "Task N"` with a plan `spec` expands into that row's `### Task N` section plus the plan's Context; a missing section is an error
+- `npm test` runs green inside a child: a worker's acceptance check inherits `PIKIT_SUBAGENT`, and the harness now clears it
+  for itself while the children keep it — the first dogfood run had to tell its children to test in a plain shell
+- `/flow <name>.md` resolves under `.pikit/plans`, like a bare name
 
 ### grilling, /execute
 - "Execute a plan" and `/execute` are now: call `plan_next`, send exactly what it returned, review, mark

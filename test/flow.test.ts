@@ -13,6 +13,7 @@ import { test } from "node:test";
 import type { CustomEntry, CustomMessageEntry, SessionEntry, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createMockSession, type MockSession } from "./helpers/session.ts";
 import { messageText, messagesOf, startMockZai, type MockStep, type MockZaiServer } from "./helpers/mock-zai-server.ts";
+import { planPathFor } from "../extensions/flow.ts";
 
 const FLOW_EXTENSION = fileURLToPath(new URL("../extensions/flow.ts", import.meta.url));
 
@@ -168,6 +169,13 @@ function splitFrontmatter(raw: string): { frontmatter: string; body: string } {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+test("planPathFor: a bare name, with or without .md, is a file of .pikit/plans; a slash makes it a path", () => {
+	assert.equal(planPathFor("/repo", "flow-v1"), "/repo/.pikit/plans/flow-v1.md");
+	assert.equal(planPathFor("/repo", "flow-v1.md"), "/repo/.pikit/plans/flow-v1.md", "the dogfood's open item: a name with .md no longer lands in the cwd's root");
+	assert.equal(planPathFor("/repo", ".pikit/plans/flow-v1.md"), "/repo/.pikit/plans/flow-v1.md");
+	assert.equal(planPathFor("/repo", "docs/plan.md"), "/repo/docs/plan.md");
+});
 
 test("integration: 1 → (2, 3) → 4 — four runs of /flow demo follow plan_next; the file is untouched until the last row lands", async () => {
 	const server = await startMockZai();

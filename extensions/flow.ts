@@ -445,9 +445,9 @@ export function restoreActive(entries: ReadonlyArray<SessionEntry>): string | nu
 	return null;
 }
 
-/** The plan a `/flow` argument names: a bare name is a file of `.pikit/plans`; anything else is a path from the cwd. */
+/** The plan a `/flow` argument names: a bare name, with or without `.md`, is a file of `.pikit/plans`; anything else is a path from the cwd. */
 export function planPathFor(cwd: string, query: string): string {
-	if (!query.includes("/") && !query.endsWith(".md")) return resolve(cwd, ".pikit", "plans", `${query}.md`);
+	if (!query.includes("/")) return resolve(cwd, ".pikit", "plans", query.endsWith(".md") ? query : `${query}.md`);
 	return resolve(cwd, query);
 }
 
