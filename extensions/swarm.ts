@@ -7,7 +7,7 @@
  * forced: the policy is one prompt section, and a model may ignore it. The mode
  * is a custom entry, so `/reload` restores it; the footer shows it.
  *
- * Implementation is not delegated here: `worker` and `solver` still need an
+ * Implementation is not delegated here: `worker`, `solver` and `reviewer` still need an
  * approved plan, and the policy says so, or the model spends calls on
  * delegations the subagent extension rejects.
  */
@@ -94,7 +94,7 @@ export const DELEGATION_POLICY = [
 	"- Reading: facts from 3+ files you have not opened, or an unfamiliar area → one `explorer` call first; ask for compressed facts with path:line.",
 	"- Independent questions: 2+ → ONE `subagent` call in `tasks` mode (up to 4 at once), never one after another.",
 	"- Keep here: a single-file change, a question one file answers, anything that needs this conversation's context.",
-	"- Implementation is not delegated in swarm mode: edit here, or go through the grilling flow (plan → approve → flow runs it). Do not call worker or solver without a spec.",
+	"- Implementation is not delegated in swarm mode: edit here, or go through the grilling flow (plan → approve → flow runs it). Do not call worker, solver or reviewer without a spec.",
 	"- Children start empty: goal, paths and output format go in the task; only the final message comes back.",
 ].join("\n");
 

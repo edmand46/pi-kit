@@ -1321,7 +1321,7 @@ export default function (pi: ExtensionAPI) {
 		label: "Subagent",
 		description: [
 			"Delegate to an agent in an isolated context: a separate pi process with its own system prompt, model and tools. Modes: single (agent + task), parallel (tasks array, up to 4 at once), chain (sequential with {previous}).",
-			"Agents that implement a plan (requires: spec) run only with `spec` pointing at a plan file whose frontmatter says status: approved; the task then implements one task of that plan. explorer answers factual questions and needs no spec.",
+			"Agents that implement or review a plan (requires: spec) run only with `spec` pointing at a plan file whose frontmatter says status: approved; the task then implements — or, for reviewer, reviews — one task of that plan. explorer answers factual questions and needs no spec.",
 			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}, over pi-kit's built-ins).`,
 			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
 		].join(" "),

@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.9.0] - 2026-12-06
+
+### subagent
+- `reviewer`: a read-only built-in agent (`router:main`, high; read, grep, find, ls, bash; `requires: spec`) that reviews one landed row of an
+  approved plan — the row's section and Context, `git diff HEAD -- <Files>` plus untracked files read in full, the row's acceptance run itself —
+  and answers `## Verdict` (`pass` | `issues` | `blocked`) with `## Issues` (path:line, what is wrong, against which requirement), `## Checks`
+  and `## Not checked`
+
+### flow
+- `plan_next` returns the exact reviewer call next to the wave's, in the ending and in the nudge; after a wave the main session sends it, reads
+  only the verdicts and marks ` done` on `pass`; `issues` → one fix-up by the row's agent, then one re-review; `blocked` or no verdict → the
+  main session reviews that row itself; the reviewer is never fix-up-ed; a row that stopped with `## Notes` is not reviewed
+- `self` rows and `mode: self` go through the reviewer too; the main session reads no diffs
+
+### grilling, /execute, README
+- The Review and Fix-up steps, `/execute`, the README table and prose, the `subagent` tool description and swarm's policy name the reviewer
+
 ## [1.8.0] - 2026-12-06
 
 ### flow: a dispatcher that runs the plan

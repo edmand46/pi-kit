@@ -69,11 +69,11 @@ function discoverIsolated(scope: "user" | "project" | "both" = "user", glmJson?:
 }
 const BUILTIN = discoverIsolated().agents;
 
-test("pi-kit ships explorer, worker and solver as built-in agents on the router's models", () => {
+test("pi-kit ships explorer, reviewer, worker and solver as built-in agents on the router's models", () => {
 	const byName = new Map(BUILTIN.map((agent) => [agent.name, agent]));
 	assert.deepEqual(
 		BUILTIN.map((agent) => agent.name).sort(),
-		["explorer", "solver", "worker"],
+		["explorer", "reviewer", "solver", "worker"],
 	);
 	assert.equal(byName.get("explorer")?.model, "zai/glm-5.3-flash");
 	assert.equal(byName.get("explorer")?.thinking, "low");
@@ -85,6 +85,10 @@ test("pi-kit ships explorer, worker and solver as built-in agents on the router'
 	assert.equal(byName.get("solver")?.model, "zai/glm-5.4");
 	assert.equal(byName.get("solver")?.thinking, "high");
 	assert.deepEqual(byName.get("solver")?.requires, ["spec"]);
+	assert.equal(byName.get("reviewer")?.model, "zai/glm-5.4");
+	assert.equal(byName.get("reviewer")?.thinking, "high");
+	assert.deepEqual(byName.get("reviewer")?.requires, ["spec"]);
+	assert.deepEqual(byName.get("reviewer")?.tools, ["read", "grep", "find", "ls", "bash"]);
 	for (const agent of BUILTIN) {
 		assert.equal(agent.source, "builtin");
 		assert.match(agent.filePath, new RegExp(`^${builtinAgentsDir().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`));

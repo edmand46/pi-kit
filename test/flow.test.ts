@@ -1,9 +1,10 @@
 /**
  * flow: `/flow <plan>` activates a plan and the model follows `plan_next` —
- * `1 → (2, 3) → 4` over four runs, the problems of a broken table, a draft's
- * refusal; a text-only turn with a wave ready is continued once per run by a
- * hidden message; and when the last row lands, the extension writes
- * `status: done` itself — the only write to the plan file.
+ * `1 → (2, 3) → 4` over four runs, the wave's call then the reviewer's, the
+ * problems of a broken table, a draft's refusal, `mode: self`; a text-only turn
+ * with a wave ready is continued once per run by a hidden message; and when the
+ * last row lands, the extension writes `status: done` itself — the only write
+ * to the plan file.
  */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -52,12 +53,12 @@ function withDone(rows: Row[], ...done: number[]): Row[] {
 }
 
 /** A plan file: frontmatter, a one-line Context, the Tasks table, a section per number in `sections`. */
-function planFile(status: "draft" | "approved", rows: Row[], sections: number[]): string {
+function planFile(status: "draft" | "approved", rows: Row[], sections: number[], mode: "agents" | "self" = "agents"): string {
 	return [
 		"---",
 		"name: demo",
 		`status: ${status}`,
-		"mode: agents",
+		`mode: ${mode}`,
 		"---",
 		"# Demo",
 		"",
@@ -195,6 +196,14 @@ test("integration: 1 → (2, 3) → 4 — four runs of /flow demo follow plan_ne
 		assert.match(first, /task: "Task 2"/);
 		assert.match(first, /task: "Task 3"/);
 		assert.match(first, /^Blocked: Task 4 — waits for Task 2, 3$/m);
+		// The wave's call, then the reviewer's — the same rows again, one reviewer each — then how to read the verdicts.
+		const calls = [...first.matchAll(/^subagent\(\{ tasks: \[\n[\s\S]*?\n\] \}\)/gm)].map((match) => match[0]);
+		assert.equal(calls.length, 2, "the wave call, then the reviewer call");
+		assert.equal(calls[1], calls[0].replaceAll('agent: "worker"', 'agent: "reviewer"'), "one reviewer per row of the wave, whatever its agent");
+		const verdicts = first.slice(first.lastIndexOf(calls[1]) + calls[1].length);
+		for (const fact of ["`pass` → append ` done`", "`issues` → send that row's agent one fix-up", "still `issues` → do the row yourself", "`blocked` or no `## Verdict` → review that row yourself"]) {
+			assert.ok(verdicts.includes(fact), `after the reviewer call: ${fact}`);
+		}
 		assert.equal(
 			customEntries<{ path: string | null }>(mock.session.sessionManager.getEntries(), "flow.plan").at(-1)?.data?.path,
 			plan,
@@ -202,6 +211,7 @@ test("integration: 1 → (2, 3) → 4 — four runs of /flow demo follow plan_ne
 		);
 		assert.match(JSON.stringify(server.requests[0].body), /plan_next/, "the first request after /flow demo carries the system-prompt section");
 		assert.match(systemText(server, 0), /<flow>[\s\S]*plan_next[\s\S]*<\/flow>/, "under the section's tag");
+		assert.match(systemText(server, 0), /the wave, then its reviewer; mark each row `done` on the reviewer's `pass`/, "the section carries the reviewer flow");
 		assert.equal(readFileSync(plan, "utf8"), chain(1), "the run wrote nothing to the plan");
 
 		// Rows 1 and 2 done: row 3 alone — row 4 still waits for row 3.
@@ -260,6 +270,43 @@ test("integration: a broken table → the list of problems and the clean wave st
 	}
 });
 
+test("integration: `mode: self` → the session does the rows itself, with the reviewer call plan_next returns for them", async () => {
+	const server = await startMockZai();
+	const mock = await flowSession(server);
+	/** A `mode: self` plan of one row, `a.ts`, with the agent given. */
+	const own = (agent: string): string => planFile("approved", [{ files: "a.ts", agent, deps: "—" }], [1], "self");
+	const REVIEW = /^subagent\(\{ tasks: \[\n\t\{ agent: "reviewer", spec: "[^"]+", task: "Task 1" \},\n\] \}\)$/m;
+	try {
+		/** One run of a fixture: the `plan_next` text, and the run's nudges. */
+		const run = async (fixture: string, id: string): Promise<{ text: string; nudges: number }> => {
+			writePlan(mock, fixture);
+			server.setSteps(planNextThenText(id));
+			const entries = await recordedRun(mock, "/flow demo");
+			return { text: thePlanNext(entries), nudges: customEntries(entries, "flow.nudge").length };
+		};
+
+		// A row written for an agent is the session's own in `mode: self` — reviewed like a delegated one.
+		const { text: ready, nudges } = await run(own("worker"), "plan_next_1");
+		assert.match(ready, /^Ready: Task 1 — Alpha \[worker\]$/m);
+		assert.match(ready, /^Mode: self — do the ready rows yourself in this session\. After each row lands, send this with that row alone:$/m);
+		assert.match(ready, REVIEW, "the reviewer call, the row alone");
+		assert.equal(nudges, 0, "mode: self is not nudged");
+
+		// A `self` row goes through the reviewer the same way.
+		const { text: yours } = await run(own("self"), "plan_next_2");
+		assert.match(yours, /^Yours \(do them yourself, in order\): Task 1 — Alpha$/m);
+		assert.match(yours, REVIEW);
+
+		// Nothing to do now — the row is blocked: no call, and never an empty one.
+		const { text: blocked } = await run(own("intern"), "plan_next_3");
+		assert.match(blocked, /^Mode: self — do the ready rows yourself in this session\.$/m);
+		assert.doesNotMatch(blocked, /subagent\(/);
+	} finally {
+		mock.dispose();
+		await server.close();
+	}
+});
+
 test("integration: a text-only turn with a wave ready → one hidden continuation, then the run is left alone", async () => {
 	const server = await startMockZai();
 	const mock = await flowSession(server);
@@ -279,6 +326,9 @@ test("integration: a text-only turn with a wave ready → one hidden continuatio
 		const nudge = String(continues[0]?.content);
 		assert.match(nudge, /Call exactly this tool now/);
 		assert.match(nudge, /task: "Task 1"/);
+		assert.equal(nudge.match(/task: "Task 1"/g)?.length, 2, "the row once in the wave call, once more in the reviewer call");
+		assert.match(nudge, /^\t\{ agent: "reviewer", spec: "[^"]+", task: "Task 1" \},$/m);
+		assert.match(nudge, /If you already sent the wave call in this run, do not send it again: send the reviewer call\./);
 
 		assert.match(JSON.stringify(server.requests[1]?.body), /Call exactly this tool now/, "the request after the nudge carries it");
 		assert.equal(server.requests.length, 2, "the second text-only turn is not continued: the third step is never served");

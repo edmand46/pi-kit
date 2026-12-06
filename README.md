@@ -14,7 +14,7 @@ the bottom chrome, compact tool rows, idle compaction, scheduled prompts and the
 | | Name | What it does |
 | --- | --- | --- |
 | Extension | [`glm`](#glm) | Tuning for Z.ai GLM models: a router between two models or efforts, thinking guard, continue, microcompact, doom-loop reminder, zero-config setup |
-| Extension | [`subagent`](#subagent) | Delegates to an isolated headless `pi`: `explorer`, `worker` and `solver`, the last two only from an approved plan, with a progress bar per child while they work |
+| Extension | [`subagent`](#subagent) | Delegates to an isolated headless `pi`: `explorer`, `worker`, `solver` and `reviewer`, the last three only from an approved plan, with a progress bar per child while they work |
 | Extension | [`log-style`](#log-style) | One compact line per tool call, the diff under edits and writes, a codemode row |
 | Extension | [`bottom`](#bottom) | Bottom chrome: a dashboard, a framed editor and a status footer |
 | Extension | [`idle-compact`](#idle-compact) | Compacts the session when you leave it alone, while the prompt cache is still hot |
@@ -112,7 +112,7 @@ modules stay active under the router: pi routes first, then the request reaches 
 physical model.
 
 `main` and `flash` are `provider/model-id`, so the two can live on different providers. They also
-steer the built-in subagents: `model: "router:flash"` (explorer, worker) or `"router:main"` (solver)
+steer the built-in subagents: `model: "router:flash"` (explorer, worker) or `"router:main"` (solver, reviewer)
 in an agent file runs on that model. `degradeAfterEdit` is the cheap mode: once `main` has made its
 first successful edit or write in a turn, the rest of the turn runs on `flash` at `high` — one
 prompt-cache miss per turn, off by default. `contextWindow` and `maxTokens` are what pi shows for
@@ -189,8 +189,9 @@ runs the child on the dispatching session's model.
 | `explorer` | `router:flash`, `low` | read, grep, find, ls, bash — read-only | Facts with `path:line` evidence; needs no spec |
 | `worker` | `router:flash`, `high` | + edit, write | One task of an approved plan: voluminous, mechanical |
 | `solver` | `router:main`, `high` | + edit, write | One task of an approved plan that needs judgment |
+| `reviewer` | `router:main`, `high` | read, grep, find, ls, bash — read-only | Reviews one landed row of an approved plan by its diff and acceptance: `pass`, `issues` or `blocked`; needs a spec |
 
-- **Spec gate.** `worker` and `solver` run only with `spec` pointing at a plan file whose
+- **Spec gate.** `worker`, `solver` and `reviewer` run only with `spec` pointing at a plan file whose
   frontmatter says `status: approved`; the task text is one task of that plan. A `task: "Task N"`
   with a plan `spec` expands into that row's `### Task N` section plus the plan's Context, and a
   missing section is an error. `explorer` is never gated. Plans live in `.pikit/plans/<name>.md`
@@ -291,9 +292,10 @@ a second nudge in the same run is left alone.
 | `flow.continue` | The hidden message that continues a text-only turn with a wave ready, once per run, with the wave's call; its transcript line is the dim `flow: wave Task 2, Task 3 ready — nudging` |
 
 A plan this session writes as `status: approved` activates itself — no `/flow` needed. The model
-marks each landed row ` done` in the plan's Agent column; when the last row lands, the extension
-writes `status: done` itself — and nothing else into the file — and then lets go of the plan, so no
-later run pays a `plan_next` for it. A child sent with `task: "Task N"`
+sends one read-only `reviewer` per landed row once a wave returns, reads only the verdicts, and
+marks each row the reviewer passes ` done` in the plan's Agent column; when the last row lands,
+the extension writes `status: done` itself — and nothing else into the file — and then lets go of
+the plan, so no later run pays a `plan_next` for it. A child sent with `task: "Task N"`
 and a plan `spec` receives that row's `### Task N` section and the plan's Context.
 
 ### `swarm`
@@ -342,9 +344,10 @@ question is *what* takes the room, not *how much*.
 ### `/execute`
 
 Runs an approved plan as a pool of subagents: rows in dependency order, one at a time, several at
-once only when their files are disjoint, a review of the working tree after every task, at most one
-fix-up per row, progress marked in the plan, nothing committed. The ordering is `plan_next`'s: it
-computes the next wave and hands the exact `subagent` call to send.
+once only when their files are disjoint, a read-only `reviewer` over every landed row after each
+wave — the main session reads verdicts, not diffs — at most one fix-up per row, progress marked in
+the plan, nothing committed. The ordering is `plan_next`'s: it computes the next wave and hands the
+exact `subagent` calls to send — the wave's, then the reviewer's.
 
 ## Skills
 

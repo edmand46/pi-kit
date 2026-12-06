@@ -88,7 +88,7 @@ test("args, toggle, restore and the policy text", () => {
 	assert.match(DELEGATION_POLICY, /delegate before doing/);
 	assert.match(DELEGATION_POLICY, /`explorer`/);
 	assert.match(DELEGATION_POLICY, /`tasks` mode/);
-	assert.match(DELEGATION_POLICY, /Do not call worker or solver without a spec/);
+	assert.match(DELEGATION_POLICY, /Do not call worker, solver or reviewer without a spec/);
 });
 
 test("integration: on → the policy is in the request; off → it is not; a repeated command changes nothing and calls no model", async () => {

@@ -135,22 +135,34 @@ rows yourself.
    a session writes it as `approved`; `/flow <plan>` does it by hand). It
    returns the row counters, the next wave (rows whose `Depends on` are done
    and whose `Files` do not overlap, at most 4), the problems of the table per
-   row, and the exact `subagent` call to send.
+   row, the exact `subagent` call to send, and the reviewer call to send once it returns.
 2. **Send exactly that call** — `subagent({ tasks: [{ agent, spec, task: "Task N" }, …] })`
    — and nothing else in that turn. A child sent `task: "Task N"` receives that
    row's `### Task N` section and the plan's Context.
-3. **Review** after every task, from the working tree, not from the agent's
-   word: `git diff --stat`, read the diff of the listed files, run the plan's
-   acceptance check. A task that returns `## Notes` with a spec problem is a
-   task that stopped — fix the spec section before sending it again.
-4. **Fix up** at most once per task: send the same agent the specific correction
-   (same `spec`, task = what is wrong and what the section requires — never
-   `Task N`, which expands to the section again). If it is still wrong after
-   that, do the task yourself and mark the row `self done` — do not spin.
-5. **Record** progress in the plan: append ` done` to the row's `Agent` cell as
-   it lands (`worker done`, `solver done`; `self done` for a row you did
-   yourself), so an interrupted run can be resumed. `self` alone is an agent
-   name — a row for you to do in this session. When the last row lands, the
+3. **Review through the reviewer.** After the wave's call returns, send the
+   reviewer call `plan_next` returned — `subagent({ tasks: [{ agent: "reviewer", spec, task: "Task N" }, …] })`,
+   one read-only reviewer per landed row, every row of the wave. Each reviewer
+   reads the row's section and the plan's Context, the working-tree diff of the
+   row's Files (cumulative from HEAD; untracked files read in full), runs the
+   row's acceptance itself and answers `## Verdict` — `pass`, `issues` or
+   `blocked` — with `## Issues` (path:line, what is wrong, against which
+   requirement of the section), `## Checks` and `## Not checked`. Read only the
+   verdicts, not the diffs. A row you did yourself (`self`, or every row in
+   `mode: self`) goes to the reviewer the same way, the call with that row
+   alone. A task that returned `## Notes` with a spec problem is a task that
+   stopped — it is not reviewed: fix the spec section before sending it again.
+4. **Fix up** at most once per task, on `issues`: send the row's agent the
+   specific correction (same `spec`, task = the reviewer's issues and what the
+   section requires — never `Task N`, which expands to the section again), then
+   send the reviewer that row alone. `pass` → the row is done (step 5). Still
+   `issues`, `blocked`, or no `## Verdict` at all → review that row yourself from
+   the working tree: mark it done if it holds, fix it yourself if not and mark it
+   `self done` — do not spin. The reviewer itself is never fix-up-ed: one call
+   per row, plus one re-review.
+5. **Record** progress in the plan: append ` done` to the row's `Agent` cell when
+   the reviewer passes it (`worker done`, `solver done`; `self done` for a row
+   you did yourself), so an interrupted run can be resumed. `self` alone is an
+   agent name — a row for you to do in this session. When the last row lands, the
    extension sets `status: done` itself; write nothing else into the file.
 6. **Commit nothing.** The changes stay in the working tree for the user.
 

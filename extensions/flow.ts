@@ -1,12 +1,12 @@
 /**
  * flow — a dispatcher that runs an approved plan instead of the model. It parses
  * the Tasks table of a plan in .pikit/plans, computes the next wave of rows with
- * disjoint Files (at most 4) and hands the model the one ready `subagent` call.
- * The model marks rows `done` in the plan's Agent column; flow reads them, and
- * writes one thing itself: `status: done` when the last row lands — then lets go
- * of the plan, so no later run pays a `plan_next` for it. `plan_next` is
- * read-only and is the way back after a compaction: everything is recomputed
- * from the file on every call.
+ * disjoint Files (at most 4) and hands the model the exact `subagent` calls: the
+ * wave's, then the reviewer's. The model marks rows `done` in the plan's Agent
+ * column on the reviewer's `pass`; flow reads them, and writes one thing itself:
+ * `status: done` when the last row lands — then lets go of the plan, so no later
+ * run pays a `plan_next` for it. `plan_next` is read-only and is the way back
+ * after a compaction: everything is recomputed from the file on every call.
  *
  * The active plan is a session entry (`flow.plan`): `/flow <plan>` sets it, a
  * plan the session writes as `approved` sets it by itself, and a reload restores
@@ -299,6 +299,13 @@ export function formatCall(plan: Plan, wave: Wave): string {
 	return `subagent({ tasks: [\n${items.join("\n")}\n] })`;
 }
 
+/** The reviewer call for the rows listed: one read-only reviewer per row, whatever the row's agent; the plan as the spec of each. */
+export function formatReviewCall(plan: Plan, rows: number[]): string {
+	const spec = resolve(plan.path);
+	const items = rows.map((n) => `\t{ agent: "reviewer", spec: "${spec}", task: "Task ${n}" },`);
+	return `subagent({ tasks: [\n${items.join("\n")}\n] })`;
+}
+
 /** The one closing line: what to do, or why nothing runs. */
 function ending(plan: Plan, wave: Wave): string {
 	const total = plan.rows.length;
@@ -308,7 +315,17 @@ function ending(plan: Plan, wave: Wave): string {
 	if (total === 0) return "The plan has no rows. Nothing to run.";
 	if (plan.status === "done" || wave.done.length === total) return `All ${total} rows are done. Nothing to run.`;
 	if (plan.mode === "self") {
-		return "Mode: self — do the ready rows yourself in this session, mark each row done when it lands.";
+		// The session does every open, unblocked row itself: the wave's rows and the `self` rows. None → nothing to do now, so no call.
+		const head = "Mode: self — do the ready rows yourself in this session.";
+		const rows = [...wave.ready, ...wave.yours].sort((x, y) => x - y);
+		if (rows.length === 0) return head;
+		return [
+			`${head} After each row lands, send this with that row alone:`,
+			"",
+			formatReviewCall(plan, rows),
+			"",
+			"`pass` → append ` done` to the row's Agent cell; `issues` → fix it yourself, then review it once more; `blocked` → review it yourself from the working tree.",
+		].join("\n");
 	}
 	if (wave.ready.length > 0) {
 		return [
@@ -316,7 +333,11 @@ function ending(plan: Plan, wave: Wave): string {
 			"",
 			formatCall(plan, wave),
 			"",
-			"After it returns: review from the working tree — `git diff --stat`, the diff of each row's Files, its Acceptance check — then mark each reviewed row ` done` in the plan's Agent column (append ` done` to the cell). If you already sent that call in this run, do not send it again: review and mark instead.",
+			"After it returns, send exactly this — one reviewer per row of the wave:",
+			"",
+			formatReviewCall(plan, wave.ready),
+			"",
+			"Read only each reviewer's `## Verdict`: `pass` → append ` done` to that row's Agent cell; `issues` → send that row's agent one fix-up (task = what is wrong and what the section requires, never `Task N`), then the reviewer call with that row alone; still `issues` → do the row yourself and mark it `self done`; `blocked` or no `## Verdict` → review that row yourself from the working tree. A row that stopped with `## Notes` is not reviewed: fix its section and send it again. Do not read the diffs. A row you did yourself (`Yours`) gets the reviewer call with that row alone once it lands. If you already sent the wave call in this run, do not send it again: send the reviewer call.",
 		].join("\n");
 	}
 	const open = total - wave.done.length;
@@ -466,7 +487,7 @@ export function statusText(path: string | null, plan: Plan | null): string | und
 /** The system-prompt section of an active plan: where it is, how far it is, and the loop to follow. */
 export function systemSection(path: string, plan: Plan | null): string {
 	const progress = plan === null ? "(unreadable)" : `(${plan.status ?? "no status"}, ${doneCount(plan)}/${plan.rows.length} rows done)`;
-	return `Flow: the active plan is ${resolve(path)} ${progress}. Before each step call \`plan_next\`; send exactly the call it returns; review from the working tree; mark each landed row \`done\` in the plan's Agent column. When plan_next says nothing is ready, report and stop. \`/flow off\` deactivates.`;
+	return `Flow: the active plan is ${resolve(path)} ${progress}. Before each step call \`plan_next\`; send exactly the calls it returns — the wave, then its reviewer; mark each row \`done\` on the reviewer's \`pass\`. When plan_next says nothing is ready, report and stop. \`/flow off\` deactivates.`;
 }
 
 /** Every row is done and the table itself has no problem: the moment flow writes `status: done`. */
@@ -485,14 +506,16 @@ export function withStatusDone(raw: string): string {
 	return raw.slice(0, match.index) + match[0].replace(STATUS_LINE, "status: done") + raw.slice(match.index + match[0].length);
 }
 
-/** The hidden message that continues a stalled run: the wave's call, then how to review it. */
+/** The hidden message that continues a stalled run: the wave's call, then the reviewer's, then how to read the verdicts. */
 export function formatNudge(path: string, plan: Plan, wave: Wave): string {
 	return [
 		`Flow: the active plan ${resolve(path)} has a wave ready. Call exactly this tool now, and nothing else in this turn:`,
 		"",
 		formatCall(plan, wave),
 		"",
-		"After it returns, review from the working tree and mark each reviewed row `done` in the plan's Agent column. If you already sent that call in this run, do not send it again: review the working tree and mark the rows instead.",
+		formatReviewCall(plan, wave.ready),
+		"",
+		"After it returns, send the reviewer call above and mark each row `done` on the reviewer's `pass`. If you already sent the wave call in this run, do not send it again: send the reviewer call.",
 	].join("\n");
 }
 
