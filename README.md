@@ -218,7 +218,12 @@ runs the child on the dispatching session's model.
 
 Replaces the built-in tool call rows for `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls` and
 `codemode` with one compact line each — label, target, the facts that matter (`+142 −38`, match
-counts, line ranges, exit status) — and keeps the detail behind the usual expand.
+counts, line ranges, exit status) — and keeps the detail behind the usual expand. Every other tool
+without a renderer of its own gets the same row instead of pi's box: an MCP tool's name as a title
+(`playwright/browser_evaluate`), its arguments in a word (a long one as `function=… (13 lines)`), its
+result read as markdown — headings, links and code without `###` and fences, the first ten lines until
+expand — an image counted, an error's first line as the detail. A tool with a renderer of its own
+(`subagent`, `plan_next`) keeps it: the resolver is `next() ?? mine`.
 
 - **Diffs.** An `edit` shows its diff under the row, colored and numbered like pi's own edit
   renderer: the first ten lines as they are, the whole of it behind expand. A `write` over an

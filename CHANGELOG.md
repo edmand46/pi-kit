@@ -23,6 +23,11 @@
   `cat`/`head`/`tail`/`sed -n` in bash are refused the same way. `grep`, `find`, `ls` and `git diff` stay free; `/swarm off` reads freely.
   The policy said "delegate first" and a model could ignore it; the gate is the part it cannot
 
+### log-style
+- Every tool without a renderer of its own — an MCP tool, mostly — gets the kit's row instead of pi's box: the name as a title
+  (`playwright/browser_evaluate`), the arguments in a word, the result read as markdown — no `###`, no fences — the first ten lines
+  until expand, an image counted instead of an empty box, an error's first line as the detail. A tool with a renderer of its own keeps it
+
 ## [1.8.0] - 2026-12-06
 
 ### flow: a dispatcher that runs the plan

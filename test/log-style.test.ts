@@ -132,3 +132,63 @@ test("write: an overwritten file is diffed against the content the tool_call hoo
 	assert.equal(row[2], "  -2 const b = 2;");
 	assert.equal(row[3], "  +2 const b = 3;");
 });
+
+/** The resolver with a `next` of one's own: what a tool with a renderer of its own would get. */
+function loadWith(next: () => unknown): { renderer: (tool: string) => { renderCall: Function; renderResult: Function } } {
+	let resolver: Resolver | undefined;
+	const pi = {
+		on() {},
+		registerToolRenderer(candidate: Resolver) {
+			resolver = candidate;
+		},
+	} as unknown as ExtensionAPI;
+	logStyle(pi);
+	assert.ok(resolver, "the extension registers a tool renderer");
+	return { renderer: (tool) => resolver!(tool, next) as { renderCall: Function; renderResult: Function } };
+}
+
+test("a tool with no renderer of its own gets the kit's row: its title, its arguments in a word, its result read as markdown", () => {
+	const { renderer } = loadWith(() => undefined);
+	const shown = lines(renderer("mcp__playwright__browser_take_screenshot"), {
+		args: { filename: "final-c.png", scale: "css", type: "png" },
+		result: {
+			content: [
+				{
+					type: "text",
+					text: "### Result\n- [Screenshot of viewport](./final-c.png)\n### Ran Playwright code\n```js\n// Screenshot viewport and save it as ./final-c.png\nawait page.screenshot({ path: \"./final-c.png\" });\n```",
+				},
+			],
+		},
+		durationMs: 1_200,
+	});
+	assert.deepEqual(shown, [
+		"● playwright/browser_take_screenshot filename=final-c.png scale=css type=png · 1.2s",
+		"  Result",
+		"  • Screenshot of viewport (./final-c.png)",
+		"  Ran Playwright code",
+		"  // Screenshot viewport and save it as ./final-c.png",
+		'  await page.screenshot({ path: "./final-c.png" });',
+	], "no ### and no fences: headings, links and code read as what they are");
+
+	// A long argument in a word; many result lines capped until expanded.
+	const code = "async () => {\n  const p = window.__pond;\n  return p.sim.frames;\n}";
+	const many = { content: [{ type: "text", text: Array.from({ length: 14 }, (_, i) => `"k${i}": ${i},`).join("\n") }] };
+	const evaluate = lines(renderer("mcp__playwright__browser_evaluate"), { args: { function: code }, result: many, durationMs: 1_000 });
+	assert.equal(evaluate[0], "● playwright/browser_evaluate function=… (4 lines) · 1.0s");
+	assert.equal(evaluate.length, 1 + 10 + 1, "ten lines, then the count");
+	assert.equal(evaluate.at(-1), "  … 4 more lines");
+	assert.equal(lines(renderer("mcp__playwright__browser_evaluate"), { args: { function: code }, result: many, expanded: true }).length, 1 + 14, "expanded: all of it");
+
+	// An image result: counted, not an empty box. A failure: the first line in the row, `failed` in the facts.
+	const shot = lines(renderer("mcp__playwright__browser_take_screenshot"), { args: {}, result: { content: [{ type: "image", data: "…", mimeType: "image/png" }] }, durationMs: 300 });
+	assert.deepEqual(shot, ["● playwright/browser_take_screenshot · 0.3s · 1 image"]);
+	const failed = lines(renderer("web_fetch"), { args: { url: "x" }, result: { content: [{ type: "text", text: "ENOENT: no such host" }] }, isError: true, durationMs: 10 });
+	assert.deepEqual(failed, ["● web_fetch url=x · 0.0s · failed", "  ENOENT: no such host"], "the time and `failed` in the facts, the error's first line as the detail, once");
+});
+
+test("a tool with a renderer of its own keeps it; the styled tools never ask", () => {
+	const own = { renderResult: () => {} };
+	const { renderer } = loadWith(() => own);
+	assert.equal(renderer("subagent"), own, "next() wins for a tool with its own renderer");
+	assert.equal((renderer("read") as { renderShell?: string }).renderShell, "self", "a styled tool gets the kit's shell");
+});

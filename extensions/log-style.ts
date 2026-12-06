@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { generateDiffString, isToolCallEventType, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { generateDiffString, isToolCallEventType, type ExtensionAPI, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const MAX_EXPANDED_LINES = 200;
@@ -544,10 +544,84 @@ function describe(view: View): Row {
     ls: lsRow,
     codemode: codemodeRow,
   };
-  const row = builders[view.name](view);
+  // A tool with no row of its own — an MCP tool, mostly — reads as the generic row.
+  const row = (builders[view.name] ?? genericRow)(view);
   if (view.isError && !row.handledError) {
     row.failed = true;
     if (!row.detail) row.detail = firstLine(resultText(view.result));
+  }
+  return row;
+}
+
+/** An MCP tool's name as a title: `mcp__playwright__browser_evaluate` → `playwright/browser_evaluate`; any other name as it is. */
+export function toolTitle(name: string): string {
+  return name.replace(/^mcp__/, "").replace(/__/g, "/");
+}
+
+/** The arguments in a word: a short value as `key="value"`, a long or multi-line one as `key=… (N lines)` — the header stays one line. */
+export function argsSummary(args: Record<string, unknown>): string {
+  return Object.entries(args)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => {
+      const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+      const lines = text.split("\n").length;
+      if (lines > 1) return `${key}=… (${lines} lines)`;
+      if (text.length > 40) return `${key}=… (${text.length} chars)`;
+      return `${key}=${typeof value === "string" && /\s/.test(value) ? `"${text}"` : text}`;
+    })
+    .join(" ");
+}
+
+/** A markdown line as the row shows it: a heading in the accent color, a fence dropped, a link as `text (url)`, a bullet as `•`. */
+function markdownLine(line: string, theme: Theme): string | undefined {
+  const heading = /^#{1,6}\s+(.*\S)\s*$/.exec(line);
+  if (heading) return theme.fg("accent", theme.bold(heading[1]));
+  if (/^\s*```/.test(line)) return undefined;
+  const link = /^\s*[-*]\s+\[([^\]]+)\]\(([^)]+)\)\s*$/.exec(line);
+  if (link) return `• ${link[1]} (${link[2]})`;
+  const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+  return (bullet ? `• ${bullet[1]}` : line).replace(/\*\*/g, "");
+}
+
+/** A result's text, line by line, as the row shows it: the markup read, code inside fences dim. */
+export function markdownLines(text: string, theme: Theme): string[] {
+  const lines: string[] = [];
+  let inFence = false;
+  for (const raw of outputLines(text)) {
+    if (/^\s*```/.test(raw)) {
+      inFence = !inFence;
+      continue;
+    }
+    const line = markdownLine(raw, theme);
+    if (line !== undefined) lines.push(inFence ? theme.fg("dim", line) : line);
+  }
+  return lines;
+}
+
+/**
+ * A tool with no row of its own — an MCP tool, mostly: its name as a title, its arguments in a
+ * word, its result read as markdown — the first lines until expanded, as every row of the kit.
+ */
+export function genericRow(view: View): Row {
+  const text = resultText(view.result);
+  const row: Row = {
+    label: toolTitle(view.name),
+    target: argsSummary(view.args),
+    facts: [],
+    failed: false,
+    // No convention carries the failure in the text, as bash's exit code does: an error is the row's to mark.
+    handledError: false,
+    detail: "",
+    output: [],
+    body: [],
+  };
+  if (view.result && !view.isPartial) {
+    row.facts.push(...seconds(view.durationMs));
+    const images = view.result.content?.filter((block) => block.type === "image").length ?? 0;
+    if (images > 0) row.facts.push(`${images} image${images > 1 ? "s" : ""}`);
+    // An error's first line is the row's detail; the rest of the text stays under it.
+    const lines = markdownLines(text, view.theme);
+    row.body = view.isError ? lines.slice(1) : lines;
   }
   return row;
 }
@@ -563,7 +637,7 @@ function renderLines(view: View, width: number): string[] {
   const factsText = row.facts.length ? theme.fg("muted", ` · ${row.facts.join(" · ")}`) : "";
   const failedText = row.failed ? theme.fg("error", " · failed") : "";
   const budget = width - pad.length - visibleWidth(head) - visibleWidth(factsText) - visibleWidth(failedText);
-  const line = pad + head + fitLeft(row.target, budget) + factsText + failedText;
+  const line = pad + head + fitLeft(row.target, budget) + (row.target ? factsText : factsText.replace(/^ /, "")) + failedText;
   const lines = [truncateToWidth(line, width, "…")];
   const indent = `${pad}  `;
   const detailBudget = Math.max(0, width - visibleWidth(indent));
@@ -616,11 +690,10 @@ export default function (pi: ExtensionAPI) {
     beforeWrite.set(event.toolCallId, previous);
   });
 
-  pi.registerToolRenderer((toolName, next) => {
-    if (!STYLED_TOOLS.has(toolName)) return next();
-    return {
-      renderShell: "self",
-      renderCall(args, theme, context) {
+  /** The kit's own shell for a tool: the call and the result share one view, drawn by `renderLines`. */
+  const selfShell = (toolName: string): ToolRenderers => ({
+    renderShell: "self",
+    renderCall(args, theme, context) {
         const state = context.state as { view?: View };
         const view: View = state.view ?? (state.view = {} as View);
         view.name = toolName;
@@ -656,6 +729,11 @@ export default function (pi: ExtensionAPI) {
           invalidate: () => {},
         };
       },
-    };
+    });
+  pi.registerToolRenderer((toolName, next) => {
+    // A tool with a renderer of its own keeps it (subagent, plan_next); one without — an MCP tool,
+    // mostly — gets the kit's row instead of pi's box, with its markdown read.
+    if (STYLED_TOOLS.has(toolName)) return selfShell(toolName);
+    return next() ?? selfShell(toolName);
   });
 }
