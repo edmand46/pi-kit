@@ -14,6 +14,7 @@ import {
 	SettingsManager,
 	type AgentSession,
 	type InlineExtension,
+	type ProviderModelConfig,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { Model } from "@earendil-works/pi-ai/compat";
@@ -44,6 +45,9 @@ export const GLM_COMPAT = {
 	supportsStrictMode: true,
 	zaiToolStream: true,
 } as const;
+
+/** pi's catalog api id for virtual models; a selection with it is routed by the registered definition. */
+export const VIRTUAL_MODEL_API = "pi-virtual";
 
 export interface FakeGlmModelOptions {
 	baseUrl: string;
@@ -86,6 +90,12 @@ export interface MockSessionOptions {
 	systemPrompt?: string;
 	/** Written as glm.json into the isolated agent directory. */
 	glmConfig?: Record<string, unknown>;
+	/** Model ids registered on the mock `zai` provider. Default: the primary model alone; the primary's options apply to its own entry. */
+	catalog?: string[];
+	/** The model the session selects: a `catalog` id or a virtual id the router registers. Default: the first catalog entry. */
+	selectModel?: string;
+	/** Extension tools to make active; `noTools: "all"` leaves them inactive unless named. */
+	activeTools?: string[];
 }
 
 export interface MockSession {
@@ -104,8 +114,19 @@ export async function createMockSession(options: MockSessionOptions): Promise<Mo
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	if (options.glmConfig) writeFileSync(join(agentDir, "glm.json"), JSON.stringify(options.glmConfig));
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null });
-	const model = fakeGlmModel({ baseUrl: `${options.server.url}/api/coding/paas/v4`, ...(options.model ?? {}) });
-	await modelRuntime.setRuntimeApiKey(model.provider, MOCK_API_KEY);
+	const baseUrl = `${options.server.url}/api/coding/paas/v4`;
+	const primary = fakeGlmModel({ baseUrl, ...(options.model ?? {}) });
+	// Every fake model is a registry entry on the mock provider. The glm extension registers its
+	// virtual model under `zai`, which recomposes the provider; a model the session alone knows would
+	// then be replaced by the catalog entry of the same id, the real Z.ai one.
+	const ids = options.catalog ?? [primary.id];
+	modelRuntime.registerProvider(GLM_PROVIDER, {
+		baseUrl,
+		api: "openai-completions",
+		models: ids.map((id) => catalogModel(id, baseUrl, id === primary.id ? options.model : undefined)),
+	});
+	await modelRuntime.setRuntimeApiKey(GLM_PROVIDER, MOCK_API_KEY);
+	const model = selectModel(modelRuntime, options.selectModel ?? primary.id);
 
 	const resourceLoader = new DefaultResourceLoader({
 		cwd,
@@ -139,8 +160,8 @@ export async function createMockSession(options: MockSessionOptions): Promise<Mo
 		settingsManager,
 		noTools: "all",
 		customTools: options.tools ?? [],
-		// `noTools` empties the default set, so name the custom tools to make them active.
-		tools: (options.tools ?? []).map((tool) => tool.name),
+		// `noTools` empties the default set, so name the custom and extension tools to make them active.
+		tools: [...(options.tools ?? []).map((tool) => tool.name), ...(options.activeTools ?? [])],
 	});
 
 	return {
@@ -155,6 +176,34 @@ export async function createMockSession(options: MockSessionOptions): Promise<Mo
 			session.dispose();
 		},
 	};
+}
+
+/** A catalog entry for `registerProvider`: the fields of pi's chat model config, nothing more. */
+function catalogModel(id: string, baseUrl: string, overrides?: Partial<FakeGlmModelOptions>): ProviderModelConfig {
+	const model = fakeGlmModel({ baseUrl, id, ...(overrides ?? {}) });
+	return {
+		id: model.id,
+		name: model.name,
+		api: model.api,
+		reasoning: model.reasoning,
+		contextWindow: model.contextWindow,
+		maxTokens: model.maxTokens,
+		thinkingLevelMap: model.thinkingLevelMap,
+		compat: model.compat,
+		input: model.input,
+		cost: model.cost,
+	} as unknown as ProviderModelConfig;
+}
+
+/** The session's selection: a catalog model, or a hand-built virtual selection the router's definition resolves at request time. */
+function selectModel(modelRuntime: ModelRuntime, id: string): Model<any> {
+	const registered = modelRuntime.getModel(GLM_PROVIDER, id);
+	if (registered) return registered;
+	return {
+		...fakeGlmModel({ baseUrl: "", id }),
+		api: VIRTUAL_MODEL_API,
+		thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: "max" },
+	} as unknown as Model<any>;
 }
 
 /** A tool that returns its input as text; the only tool in most tests. */

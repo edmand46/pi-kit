@@ -1,44 +1,13 @@
 /**
  * pi settings the glm modules reason about, resolved the way pi's settings
- * manager resolves them for the current model: model override, then the
- * ordinary value, then pi's default.
+ * manager resolves them for the current model (see `extensions/lib/compaction.ts`).
  */
-import { DEFAULT_COMPACTION_SETTINGS, type CompactionModelOverride, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { Model } from "@earendil-works/pi-ai";
+import { DEFAULT_COMPACTION_SETTINGS, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { Model, ThinkingLevel } from "@earendil-works/pi-ai";
+import { compactionSettingsFor, type ResolvedCompaction } from "../lib/compaction.ts";
+import { TOP_LANE } from "./config.ts";
 
-/** pi's compaction settings with every field resolved to a concrete value. */
-export interface ResolvedCompaction {
-	enabled: boolean;
-	reserveTokens: number;
-	keepRecentTokens: number;
-}
-
-type Override = Partial<Record<keyof ResolvedCompaction, unknown>>;
-type CompactionSection = Override & { modelOverrides?: Record<string, CompactionModelOverride | undefined> };
-
-function settingsCompaction(pi: ExtensionAPI): CompactionSection {
-	const settings = pi.getSettings() as { compaction?: CompactionSection } | undefined;
-	return settings?.compaction ?? {};
-}
-
-function booleanFrom(...values: Array<unknown>): boolean {
-	return values.find((value): value is boolean => typeof value === "boolean") ?? true;
-}
-
-function tokensFrom(...values: Array<unknown>): number {
-	return values.find((value): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0) ?? 0;
-}
-
-export function compactionSettingsFor(pi: ExtensionAPI, model: Model<any> | undefined): ResolvedCompaction {
-	const compaction = settingsCompaction(pi);
-	const override = model ? (compaction.modelOverrides?.[`${model.provider}/${model.id}`] as Override | undefined) : undefined;
-	const defaults = DEFAULT_COMPACTION_SETTINGS as Partial<ResolvedCompaction>;
-	return {
-		enabled: booleanFrom(override?.enabled, compaction.enabled, defaults.enabled),
-		reserveTokens: tokensFrom(override?.reserveTokens, compaction.reserveTokens, defaults.reserveTokens),
-		keepRecentTokens: tokensFrom(override?.keepRecentTokens, compaction.keepRecentTokens, defaults.keepRecentTokens),
-	};
-}
+export { compactionSettingsFor, type ResolvedCompaction };
 
 /** pi's compaction threshold for a model: context window minus the reserve. At least 1 token. */
 export function compactionThreshold(pi: ExtensionAPI, model: Model<any>): number {
@@ -54,8 +23,25 @@ export function contextPressure(pi: ExtensionAPI, model: Model<any> | undefined,
 	return tokens / compactionThreshold(pi, model);
 }
 
-/** `compaction.modelOverrides` entry `/glm apply` prints for a GLM model: room for a full answer. */
-export function recommendedCompactionOverride(model: Model<any>): { reserveTokens: number } {
-	const piDefault = tokensFrom(DEFAULT_COMPACTION_SETTINGS.reserveTokens);
-	return { reserveTokens: Math.max(model.maxTokens ?? 0, piDefault) };
+/** Recommended thinking level: the router's top lane when the model offers it, else the model's top level. */
+export function recommendedThinkingLevel(model: Model<any> | undefined): ThinkingLevel | undefined {
+	const map = model?.thinkingLevelMap as Partial<Record<string, string | null>> | undefined;
+	if (!map) return undefined;
+	if (map[TOP_LANE] !== undefined && map[TOP_LANE] !== null) return TOP_LANE;
+	for (const level of ["max", "xhigh", "high", "medium", "low", "minimal"] as ThinkingLevel[]) {
+		if (map[level] !== undefined && map[level] !== null) return level;
+	}
+	return undefined;
+}
+
+/** `compaction.modelOverrides` entry `/glm apply` writes for a GLM model: room for a full answer, and up to this many recent tokens kept verbatim (an eighth of the window at most, so small windows still compact). */
+export const RECOMMENDED_KEEP_RECENT_TOKENS = 65_536;
+
+export function recommendedCompactionOverride(model: Model<any>): { reserveTokens: number; keepRecentTokens: number } {
+	const piDefault = DEFAULT_COMPACTION_SETTINGS as Partial<ResolvedCompaction>;
+	const window = model.contextWindow ?? 0;
+	return {
+		reserveTokens: Math.max(model.maxTokens ?? 0, piDefault.reserveTokens ?? 0),
+		keepRecentTokens: window > 0 ? Math.min(RECOMMENDED_KEEP_RECENT_TOKENS, Math.floor(window / 8)) : (piDefault.keepRecentTokens ?? 0),
+	};
 }

@@ -1,0 +1,247 @@
+/**
+ * Subagent: the pi invocation of a child, the spec gate, agent discovery with
+ * built-ins and overrides, usage records — and the tool end to end: a real
+ * `pi` child process answering through the mock Z.ai server, and a worker
+ * that refuses to run without an approved spec.
+ */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import type { Message } from "@earendil-works/pi-ai";
+import { builtinAgentsDir, discoverAgents, parseAgentFile, resolveAgentModel, resolveRouterModels } from "../../extensions/subagent/agents.ts";
+import { DEFAULT_CONFIG } from "../../extensions/glm/config.ts";
+import { buildPiArgs, readSpecStatus, specGate, usageRecords } from "../../extensions/subagent/index.ts";
+import { createMockSession, MOCK_API_KEY } from "../helpers/session.ts";
+import { startMockZai } from "../helpers/mock-zai-server.ts";
+
+const SUBAGENT_EXTENSION = fileURLToPath(new URL("../../extensions/subagent/index.ts", import.meta.url));
+const PIKIT_SUBAGENT = process.env.PIKIT_SUBAGENT;
+
+const SAVED_AGENT_DIR = process.env.PI_CODING_AGENT_DIR;
+/** Points the agent directory at a fresh temp dir for the rest of a test (user agent files, glm.json). */
+const isolate = {
+	dir(glmJson?: Record<string, unknown>): string {
+		const agentDir = mkdtempSync(join(tmpdir(), "pi-kit-subagent-agent-"));
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		if (glmJson) writeFileSync(join(agentDir, "glm.json"), JSON.stringify(glmJson));
+		return agentDir;
+	},
+	restore(): void {
+		if (SAVED_AGENT_DIR === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = SAVED_AGENT_DIR;
+	},
+};
+/** Discover against an isolated agent directory, so neither ~/.pi/agent/glm.json nor its agents leak in. */
+function discoverIsolated(scope: "user" | "project" | "both" = "user", glmJson?: Record<string, unknown>) {
+	isolate.dir(glmJson);
+	try {
+		return discoverAgents(process.cwd(), scope);
+	} finally {
+		isolate.restore();
+	}
+}
+const BUILTIN = discoverIsolated().agents;
+
+test("pi-kit ships explorer, worker and solver as built-in agents on the router's models", () => {
+	const byName = new Map(BUILTIN.map((agent) => [agent.name, agent]));
+	assert.deepEqual(
+		BUILTIN.map((agent) => agent.name).sort(),
+		["explorer", "solver", "worker"],
+	);
+	assert.equal(byName.get("explorer")?.model, "zai/glm-5.3-flash");
+	assert.equal(byName.get("explorer")?.thinking, "low");
+	assert.deepEqual(byName.get("explorer")?.requires, [], "explorer needs no spec");
+	assert.deepEqual(byName.get("explorer")?.tools, ["read", "grep", "find", "ls", "bash"]);
+	assert.equal(byName.get("worker")?.model, "zai/glm-5.3-flash");
+	assert.equal(byName.get("worker")?.thinking, "high");
+	assert.deepEqual(byName.get("worker")?.requires, ["spec"]);
+	assert.equal(byName.get("solver")?.model, "zai/glm-5.4");
+	assert.equal(byName.get("solver")?.thinking, "high");
+	assert.deepEqual(byName.get("solver")?.requires, ["spec"]);
+	for (const agent of BUILTIN) {
+		assert.equal(agent.source, "builtin");
+		assert.match(agent.filePath, new RegExp(`^${builtinAgentsDir().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`));
+		assert.ok(agent.systemPrompt.includes("## Output"), `${agent.name} states its output format`);
+	}
+});
+
+test("router:flash and router:main follow glm.json; a literal model stays; an unknown router name inherits", () => {
+	const router = { main: "other/strong", flash: "other/quick" };
+	assert.equal(resolveAgentModel("router:flash", router), "other/quick");
+	assert.equal(resolveAgentModel("router:main", router), "other/strong");
+	assert.equal(resolveAgentModel("zai/glm-5.4", router), "zai/glm-5.4");
+	assert.equal(resolveAgentModel(undefined, router), undefined);
+	assert.equal(resolveAgentModel("router:medium", router), undefined);
+	assert.deepEqual(resolveRouterModels([{ model: "router:flash" }, { model: "zai/x" }, {}], router), [{ model: "other/quick" }, { model: "zai/x" }, {}]);
+	const custom = discoverIsolated("user", { router: { flash: "openrouter/glm-5.3-flash", main: "openrouter/glm-5.4" } }).agents;
+	const byName = new Map(custom.map((agent) => [agent.name, agent]));
+	assert.equal(byName.get("explorer")?.model, "openrouter/glm-5.3-flash", "the built-in follows the configured router");
+	assert.equal(byName.get("solver")?.model, "openrouter/glm-5.4");
+	assert.equal(byName.get("worker")?.thinking, "high", "the thinking level is the agent's own");
+	assert.equal(DEFAULT_CONFIG.router.flash, "zai/glm-5.3-flash");
+});
+
+test("a file in ~/.pi/agent/agents overrides a built-in of the same name; parseAgentFile reads the pi-kit keys", () => {
+	const agent = parseAgentFile(
+		'---\nname: worker\ndescription: mine\nmodel: zai/glm-5.4\nthinking: max\ntools: [read, edit]\nrequires: spec\n---\nBody\n',
+		"/tmp/worker.md",
+		"user",
+	);
+	assert.deepEqual(agent, {
+		name: "worker",
+		description: "mine",
+		tools: ["read", "edit"],
+		model: "zai/glm-5.4",
+		thinking: "max",
+		requires: ["spec"],
+		systemPrompt: "Body",
+		source: "user",
+		filePath: "/tmp/worker.md",
+	});
+	assert.equal(parseAgentFile("---\ndescription: no name\n---\nx", "/tmp/x.md", "user"), undefined);
+	assert.deepEqual(parseAgentFile("---\nname: a\ndescription: b\nrequires: nope\n---\nx", "/tmp/x.md", "user")?.requires, ["nope"]);
+
+	// createMockSession points PI_CODING_AGENT_DIR at a temp dir; discovery reads it lazily, so a fresh dir works here.
+	const agentDir = mkdtempSync(join(tmpdir(), "pi-kit-agents-"));
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	try {
+		mkdirSync(join(agentDir, "agents"));
+		writeFileSync(join(agentDir, "agents", "worker.md"), "---\nname: worker\ndescription: mine\n---\nMine\n");
+		const found = discoverAgents(process.cwd(), "user").agents;
+		assert.equal(found.find((a) => a.name === "worker")?.source, "user", "the user's file wins");
+		assert.equal(found.find((a) => a.name === "solver")?.source, "builtin", "the rest stay built-in");
+	} finally {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+	}
+});
+
+test("buildPiArgs: headless, no session, the agent's model and thinking, its tools, no MCP unless it names one", () => {
+	const explorer = BUILTIN.find((a) => a.name === "explorer")!;
+	assert.deepEqual(buildPiArgs(explorer, { model: "zai/glm-5.4", thinkingLevel: "max" }), [
+		"--mode", "json", "-p", "--no-session",
+		"--model", "zai/glm-5.3-flash",
+		"--thinking", "low",
+		"--tools", "read,grep,find,ls,bash",
+		"--no-mcp",
+	]);
+	assert.deepEqual(
+		buildPiArgs({ tools: ["read", "mcp__playwright__browser_click"] }, { model: "zai/glm-5.4", thinkingLevel: "max" }),
+		["--mode", "json", "-p", "--no-session", "--model", "zai/glm-5.4", "--thinking", "max", "--tools", "read,mcp__playwright__browser_click"],
+		"no model of its own: inherits the dispatching model and thinking; MCP tools keep MCP on",
+	);
+	assert.deepEqual(buildPiArgs({}, {}), ["--mode", "json", "-p", "--no-session"], "nothing to inherit, no tools: pi's defaults");
+	assert.deepEqual(buildPiArgs({ model: "zai/glm-5.4" }, { thinkingLevel: "max" }), ["--mode", "json", "-p", "--no-session", "--model", "zai/glm-5.4"], "a model without thinking: pi's settings decide");
+});
+
+test("specGate: plan-implementing agents need an approved spec, relative to the task's cwd", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-kit-plans-"));
+	const worker = BUILTIN.find((a) => a.name === "worker")!;
+	const explorer = BUILTIN.find((a) => a.name === "explorer")!;
+	assert.equal(specGate(explorer, undefined, dir), undefined, "explorer is never gated");
+	assert.equal(specGate(explorer, "nope.md", dir), undefined);
+
+	assert.match(specGate(worker, undefined, dir) as string, /pass the plan file as spec/);
+	assert.match(specGate(worker, "missing.md", dir) as string, /Spec not found/);
+
+	writeFileSync(join(dir, "draft.md"), "---\nname: draft\nstatus: draft\n---\n# Plan\n");
+	writeFileSync(join(dir, "nostatus.md"), "---\nname: x\n---\n# Plan\n");
+	writeFileSync(join(dir, "approved.md"), "---\nname: ok\nstatus: approved\nmode: agents\n---\n# Plan\n");
+	assert.match(specGate(worker, "draft.md", dir) as string, /is draft, not approved/);
+	assert.match(specGate(worker, "nostatus.md", dir) as string, /no status in its frontmatter/);
+	assert.equal(specGate(worker, "approved.md", dir), undefined);
+	assert.deepEqual(readSpecStatus(join(dir, "approved.md")), { ok: true, status: "approved" });
+	assert.equal(readSpecStatus(join(dir, "sub", "x.md")).ok, false, "a path under a missing directory");
+});
+
+test("usageRecords sums a child's assistant messages per model, in pi.appendUsage's shape", () => {
+	const assistant = (model: string, usage: Record<string, unknown>): Message =>
+		({ role: "assistant", provider: "zai", model, usage, timestamp: 0 }) as unknown as Message;
+	const cost = { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0, total: 3.5 };
+	const messages = [
+		assistant("glm-5.3-flash", { input: 10, output: 5, cacheRead: 100, cacheWrite: 0, totalTokens: 115, cost }),
+		assistant("glm-5.3-flash", { input: 20, output: 7, cacheRead: 200, cacheWrite: 0, totalTokens: 227, cost }),
+		{ role: "user", content: "x", timestamp: 0 } as unknown as Message,
+		{ role: "assistant", provider: "zai", model: "glm-5.4", timestamp: 0 } as unknown as Message,
+	];
+	const records = usageRecords(messages, "worker");
+	assert.equal(records.length, 1);
+	assert.deepEqual(records[0], {
+		kind: "subagent",
+		provider: "zai",
+		model: "glm-5.3-flash",
+		note: "worker",
+		usage: { input: 30, output: 12, cacheRead: 300, cacheWrite: 0, totalTokens: 342, cost: { input: 2, output: 4, cacheRead: 1, cacheWrite: 0, total: 7 } },
+	});
+	assert.deepEqual(usageRecords([], "worker"), []);
+});
+
+test("integration: explorer answers through a real pi child on flash, read-only, with the mock key", { timeout: 90_000 }, async () => {
+	const server = await startMockZai([
+		{ toolCalls: [{ name: "subagent", arguments: { agent: "explorer", task: "What is 2+2? One line." } }] },
+		{ text: "## Answers\n### What is 2+2?\n4" },
+		{ text: "The explorer says 4." },
+	]);
+	const mock = await createMockSession({
+		server,
+		extensionPaths: [SUBAGENT_EXTENSION],
+		catalog: ["glm-5.4", "glm-5.3-flash"],
+		activeTools: ["subagent"],
+	});
+	// The child is a real pi: it reads the catalog from models.json in the isolated agent dir and the key from the env.
+	writeFileSync(join(mock.agentDir, "models.json"), JSON.stringify({ providers: { zai: { baseUrl: `${server.url}/api/coding/paas/v4` } } }));
+	process.env.ZAI_API_KEY = MOCK_API_KEY;
+	process.env.PIKIT_PI = "pi"; // under node --test, argv[1] is this test file, not pi's entry
+	try {
+		await mock.run("ask an explorer what 2+2 is");
+		assert.equal(server.requests.length, 3, "main → child → main");
+		const [main, child, after] = server.requests;
+		assert.equal(main.body.model, "glm-5.4");
+		assert.equal(child.body.model, "glm-5.3-flash", "the child runs the agent's model");
+		assert.equal(child.authorization, `Bearer ${MOCK_API_KEY}`);
+		const system = JSON.stringify((child.body.messages as Array<{ role: string; content: unknown }>)[0].content);
+		assert.match(system, /You are an explorer/, "the agent's system prompt is appended");
+		const toolNames = (child.body.tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name);
+		assert.ok(toolNames.includes("bash") && !toolNames.includes("edit") && !toolNames.includes("subagent"), `read-only tools, no nesting: ${toolNames.join(",")}`);
+		const last = (child.body.messages as Array<{ content: unknown }>).at(-1)?.content;
+		assert.match(JSON.stringify(last), /Task: What is 2\+2/, "the task reaches the child");
+		assert.equal(after.body.model, "glm-5.4", "the main turn resumes on main");
+		assert.match(mock.session.getLastAssistantText() ?? "", /4/);
+		const toolResult = mock.session.messages.find((m) => m.role === "toolResult");
+		assert.match(JSON.stringify(toolResult?.content), /## Answers/, "the child's final message comes back as the tool result");
+		const usage = mock.session.sessionManager.getEntries().find((e) => e.type === "usage" && (e as { kind?: string }).kind === "subagent") as { model: string; note: string; usage: { input: number } } | undefined;
+		assert.equal(usage?.model, "glm-5.3-flash", "the child's usage is recorded in the parent");
+		assert.equal(usage?.note, "explorer");
+		assert.ok((usage?.usage.input ?? 0) > 0);
+	} finally {
+		if (PIKIT_SUBAGENT === undefined) delete process.env.ZAI_API_KEY;
+		else process.env.ZAI_API_KEY = PIKIT_SUBAGENT;
+		delete process.env.PIKIT_PI;
+		mock.dispose();
+		await server.close();
+	}
+});
+
+test("integration: worker refuses to run without an approved spec; no child is spawned", async () => {
+	const server = await startMockZai([
+		{ toolCalls: [{ name: "subagent", arguments: { agent: "worker", task: "do the thing" } }] },
+		{ text: "needs a spec first" },
+	]);
+	const mock = await createMockSession({ server, extensionPaths: [SUBAGENT_EXTENSION], catalog: ["glm-5.4", "glm-5.3-flash"], activeTools: ["subagent"] });
+	try {
+		await mock.run("have a worker do the thing");
+		assert.deepEqual(server.requests.map((r) => r.body.model), ["glm-5.4", "glm-5.4"], "only the main model talked");
+		const toolResult = mock.session.messages.find((m) => m.role === "toolResult");
+		const content = JSON.stringify(toolResult?.content);
+		assert.match(content, /implements a written spec/);
+		assert.match(content, /status: approved/);
+		assert.equal((toolResult as { isError?: boolean })?.isError, true);
+	} finally {
+		mock.dispose();
+		await server.close();
+	}
+});

@@ -23,6 +23,13 @@ export function requestedMaxTokens(payload: unknown): number | undefined {
 	return undefined;
 }
 
+/** `model` of the outgoing payload: under a virtual selection the physical model pi routed to. */
+export function requestedModelId(payload: unknown): string | undefined {
+	if (typeof payload !== "object" || payload === null) return undefined;
+	const id = (payload as Record<string, unknown>).model;
+	return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
 export function observeOutput(pi: ExtensionAPI, ctx: ExtensionContext, model: Model<any>, payload: unknown): OutputWindowRecord {
 	const usage = ctx.getContextUsage();
 	return {

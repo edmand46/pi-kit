@@ -1,6 +1,6 @@
 /**
  * Spike extension: proves the three pi mechanisms glm relies on.
- * Not shipped; loaded only by test/spike.test.ts.
+ * Not shipped; loaded only by test/glm/pi-contract.test.ts.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 

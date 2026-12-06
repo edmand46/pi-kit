@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_COMPACTION_SETTINGS, estimateTokens, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { estimateTokens, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { compactionSettingsFor } from "./lib/compaction.ts";
 
 const ENTRY_TYPE = "idle-compact";
 
@@ -54,29 +55,16 @@ function loadConfig(ctx: ExtensionContext): IdleCompactConfig {
 }
 
 /**
- * Tokens pi keeps verbatim on compaction (settings.json → compaction.keepRecentTokens).
- * History below that threshold lands entirely in the kept tail, so pi has nothing to summarize.
- */
-function keepRecentTokens(): number {
-	try {
-		const raw = readFileSync(join(getAgentDir(), "settings.json"), "utf8");
-		const parsed = JSON.parse(raw) as { compaction?: { keepRecentTokens?: unknown } };
-		return positive(parsed.compaction?.keepRecentTokens, DEFAULT_COMPACTION_SETTINGS.keepRecentTokens);
-	} catch {
-		return DEFAULT_COMPACTION_SETTINGS.keepRecentTokens;
-	}
-}
-
-/**
  * Whether pi would find history to summarize. `ctx.compact()` throws
  * "Nothing to compact (session too small)" otherwise, surfacing as an error in the transcript.
+ * `keep` is what pi keeps verbatim for the current model: its override, else the
+ * global value — history below it lands entirely in the kept tail.
  */
-function hasSummarizableHistory(ctx: ExtensionContext): boolean {
+function hasSummarizableHistory(ctx: ExtensionContext, keep: number): boolean {
 	const branch = ctx.sessionManager.getBranch();
 	if (branch.length === 0 || branch[branch.length - 1]?.type === "compaction") {
 		return false;
 	}
-	const keep = keepRecentTokens();
 	let tokens = 0;
 	for (const entry of ctx.sessionManager.buildSessionProjection().entries) {
 		for (const message of entry.messages) {
@@ -162,7 +150,7 @@ export default function (pi: ExtensionAPI) {
 					return;
 				}
 				const tokens = eligible(ctx);
-				if (tokens !== null && hasSummarizableHistory(ctx)) {
+				if (tokens !== null && hasSummarizableHistory(ctx, compactionSettingsFor(pi, ctx.model).keepRecentTokens)) {
 					compactNow(ctx, tokens);
 				}
 			},

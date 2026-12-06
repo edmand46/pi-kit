@@ -1,0 +1,6 @@
+{
+  "router": {
+    "main": "zai/glm-5.4",
+    "flash": "zai/glm-5.4"
+  }
+}

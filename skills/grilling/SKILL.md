@@ -1,6 +1,6 @@
 ---
 name: grilling
-description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
+description: Grill the user relentlessly about a plan, decision, or idea until nothing is left to assume; then fix the plan in a file and either do it yourself or run it as a pool of subagents. Use when the user wants to stress-test their thinking, uses any 'grill' trigger phrases, or asks to plan before building.
 ---
 
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
@@ -19,6 +19,8 @@ Rules for each call:
   question body ending in a question mark.
 - Put your recommended answer first in `options` and append `(Recommended)` to
   its label. Every option needs a `description` spelling out the trade-off.
+  Keep labels under 45 characters so the suffix still fits the tool's 60-character
+  limit — the detail belongs in the description.
 - Use 2-4 options per question. The tool always offers a free-text
   "Type something." row, so never add an escape-hatch option yourself.
 - Set `multiSelect: true` when the choices are not mutually exclusive.
@@ -29,10 +31,122 @@ A single call takes at most 4 questions. If the frontier is wider than that,
 issue back-to-back `ask_user_question` calls until the round is covered — do not
 drop questions, and do not spill the overflow into prose.
 
+## Facts: the explorer, not you, not the user
+
+Finding _facts_ is never the user's job, and it should rarely be yours. When a
+frontier question needs a fact from the environment (filesystem, code, git,
+tools), delegate to the **explorer** agent through the `subagent` tool — one call
+per round, batching every open fact question into a numbered list:
+
+```
+subagent({ agent: "explorer", task: "Answer each question from the code, with path:line evidence.\n1. Where is X resolved…\n2. Which callers…" })
+```
+
+The explorer is GLM-5.3-flash in its own context: it reads the code so your
+context does not fill with file dumps, and it returns compressed facts with
+`path:line` citations — quote those citations in the next round so the user can
+check them. It is read-only and needs no spec. Don't block on it: a running
+exploration is an unsettled prerequisite, so only the questions downstream of it
+wait; ask the rest of the frontier now. Look things up yourself only when a
+single small check settles a question and spinning up an explorer would take
+longer than the check.
+
+The _decisions_ are the user's: put each to them and wait.
+
 ## Rounds
 
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
 
-Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent to find it; don't ask the user for anything you could look up yourself. Don't block on it: a running exploration is an unsettled prerequisite, so only the questions downstream of it wait for the sub-agent to report; ask the rest of the frontier now. The _decisions_ are the user's: put each to them and wait.
+The interview is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Do not act on the tree yet — first fix it as a plan.
 
-The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.
+## Fix the plan
+
+Write the plan to `.pikit/plans/<name>.md` (create the directory; the file is
+meant to be committed next to the code). Frontmatter first:
+
+```yaml
+---
+name: <kebab-case name>
+status: draft        # draft → approved → done
+mode: agents         # agents | self
+created: <date>
+---
+```
+
+Then the body: a short **Context** (what, why, the decisions from the interview
+that a reader of the plan cannot infer), and a **Tasks** table — one row per
+task, with the files it may touch, the agent that will do it, what it depends
+on, and how the result is checked:
+
+```markdown
+| # | Task | Files | Agent | Depends on | Acceptance |
+| 1 | Add `.ts` extensions to bottom's imports | extensions/bottom/*.ts | worker | — | `npm run check` clean for bottom |
+| 2 | Rewrite the status line | extensions/bottom/render.ts | solver | 1 | snapshot test matches |
+```
+
+Below the table, one `### Task N — <name>` section per row: the spec the agent
+will receive verbatim — exact behaviour, interfaces to keep, constraints, the
+checks to run, and what _not_ to touch. A worker or solver knows nothing but
+this section and the plan path, so leave nothing implicit.
+
+**No silent assumptions.** The plan carries decisions the user made, nothing
+else. If a row or a line of the context would rest on something you did not put
+to the user — a default you picked, a reference you extrapolated from, "здравый
+смысл" — the frontier is not empty: ask it first, then write the file. A plan
+that lists "assumptions I did not ask about" is a plan written too early.
+
+**Agent per task** — propose, the user decides:
+- `worker` (GLM-5.3-flash): dumb but voluminous — mechanical edits, renaming,
+  boilerplate, migrating call sites, writing tests to a given shape.
+- `solver` (GLM-5.4): needs judgment — cross-cutting changes, subtle debugging,
+  design freedom inside the task's boundaries.
+- `self`: not delegated at all — one coherent change with tight coupling, or
+  something where the cost of writing a spec exceeds the work.
+
+## The last question: execution
+
+Ask it through the form, once the plan file is written:
+
+- **Approve as proposed (Recommended)** — `mode: agents`, run the pool now.
+- **Approve, I'll adjust** — the user types changes to the table; apply them, then treat as approved.
+- **I'll do it myself** — `mode: self`, `status: approved`; implement it in this session, task by task, with no subagents.
+- **Not yet** — leave `status: draft`; the plan stays for later (`/execute <file>` runs it once approved).
+
+**Same turn as the file.** The `write` of the plan and the `ask_user_question`
+of the execution question go out together, in one assistant turn. Never end a
+turn with a summary of the plan — after the file, the question is the next
+action and nothing else is. (A turn that ends with a draft on disk and no
+question is continued once by the `plan-flow` extension with that instruction;
+do not make it necessary.)
+
+Only an explicit approval turns `status` into `approved` in the file. That
+field is the gate: `worker` and `solver` refuse any task whose spec is not
+approved, so there is no way to run the pool by accident.
+
+## Execute a plan (the pool)
+
+When the plan is approved with `mode: agents`, execute it now — no further
+prompt from the user. Later, `/execute <plan>` does the same for an approved
+plan.
+
+1. **Order** by `Depends on`. Run one task at a time. Run several at once
+   (one `subagent` call in `tasks` mode, at most 4) only when their `Files`
+   columns are disjoint — two agents never edit the same file.
+2. **Delegate** each task with `subagent({ agent, spec: "<plan path>", task: <the task's section> })`.
+   The agent gets the plan and its section and nothing else; its final message
+   comes back as the result.
+3. **Review** after every task, from the working tree, not from the agent's
+   word: `git diff --stat`, read the diff of the listed files, run the plan's
+   acceptance check. A task that returns `## Notes` with a spec problem is a
+   task that stopped — fix the spec section before sending it again.
+4. **Fix up** at most once per task: send the same agent the specific correction
+   (same `spec`, task = what is wrong and what the section requires). If it is
+   still wrong after that, do the task yourself and mark the row `self` — do not
+   spin.
+5. **Record** progress in the plan: mark each row `done` (or `self`) in the
+   `Agent` column as it lands, so an interrupted run can be resumed with
+   `/execute`. When the last row lands, set `status: done`.
+6. **Commit nothing.** The changes stay in the working tree for the user.
+
+When the pool is done, report in one message: what landed, what you did
+yourself, what is still open — and the plan path.

@@ -32,6 +32,8 @@ export interface MockStep {
 	finishReason?: "stop" | "length" | "tool_calls";
 	/** Defaults to a plausible synthetic usage derived from the step. */
 	usage?: MockUsage;
+	/** Answer with an HTTP error in Z.ai's error envelope instead of a stream. */
+	error?: { status?: number; code?: string | number; message: string };
 }
 
 export interface RecordedRequest {
@@ -120,6 +122,11 @@ export async function startMockZai(initialSteps: MockStep[] = []): Promise<MockZ
 		const raw = await readBody(req);
 		requests.push({ body: JSON.parse(raw) as Record<string, unknown>, authorization: req.headers.authorization });
 		const step = steps.shift() ?? { text: "done", finishReason: "stop" as const };
+		if (step.error) {
+			res.writeHead(step.error.status ?? 500, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: { code: step.error.code ?? "error", message: step.error.message } }));
+			return;
+		}
 		writeStep(res, step);
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

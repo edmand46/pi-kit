@@ -1,0 +1,49 @@
+# Changelog
+
+## [1.4.0] - 2026-12-06
+
+- **log-style, diffs.** An `edit` shows its diff under the row — line numbers, removed and added
+  lines in color, the changed words of a one-line edit inverted — the first ten lines as they
+  are, the whole of it behind expand. A `write` over an existing file is diffed the same way
+  (a `tool_call` hook snapshots the file before the tool runs); a new file shows its size.
+- **log-style, codemode.** The codemode row like the others: `read ×2 · bash · 1.4s · 12 lines`
+  and the first output line; the latest calls with their status while the script runs; the
+  script, every nested call and the full output behind expand.
+- **glm, lanes `low` and `high`.** The router offers two lanes instead of three (`max` is
+  gone), starts on `high`, and `/glm apply` recommends `high`. Both lanes may name the same
+  model (`glm.json` → `router.main` and `router.flash`), so one model answers everything at two
+  efforts: summaries on `low`, the rest on `high`. The `solver` agent runs at `high`.
+- **context-analyzer.** The `/context` command — a read-only breakdown of what fills the context
+  window — moves from the agent directory into the kit, declared in the package manifest.
+- **config.** `keybindings.json` (the session shortcuts `Ctrl+Shift+N/T/R/K`) and `glm.json` join
+  the backup in `config/`; `npm:pi-memory`, never installed, leaves the README; Playwright MCP
+  pinned at 0.0.86.
+
+## [1.3.0] - 2026-12-05
+
+- **glm, zero-config.** At session start the extension switches on `grep`, `find`, `ls` and
+  `codemode`, selects `zai/glm-auto` when nothing else chose a model, sets its thinking level
+  to the lane, and compacts once the context leaves no room for a full answer. A CLI flag, a
+  settings key or `glm.json` always wins. `/glm apply` writes the rest into `settings.json`.
+- **glm, router.** The virtual model `zai/glm-auto` picks GLM-5.4 or GLM-5.3-flash per request:
+  lanes by thinking level, a quota error retried on the other model, summaries on flash.
+- **subagent.** Vendored from pi's example. Built-in agents `explorer` (flash, read-only),
+  `worker` (flash) and `solver` (GLM-5.4); the last two run only from an approved plan in
+  `.pikit/plans/`. Children cannot spawn subagents; their usage is recorded in the parent.
+  The agents follow the router (`model: router:flash` / `router:main`), so `glm.json` steers both.
+- **grilling.** Facts gathered by the explorer, the plan fixed in a file, then done in-session or
+  run as a pool of subagents; `/execute` runs an approved plan.
+- **idle-compact.** Judges whether pi has history to summarize by the model's keep-recent
+  override, not the global value alone.
+- **plan-flow.** A draft plan written and the turn ended without the execution question →
+  one hidden continuation asking for it. The grilling skill now writes the file and asks in
+  the same turn, and forbids silent assumptions in the plan.
+- **repair.** Fixes the argument slips GLM makes regularly, before pi validates the call:
+  `todo` without `action`, `ask_user_question` labels over 60 characters; an `edit` call with a
+  `newContent` key gets a hint on pi's error. Announced in the TUI, never silent.
+- `codemode` switched on with the kit.
+
+## [1.2.0]
+
+The kit before the router: glm's thinking guard, continue, microcompact and doom-loop reminder;
+bottom chrome, compact tool rows, idle compaction, the scheduler and the skills.

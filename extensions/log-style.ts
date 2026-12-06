@@ -1,17 +1,35 @@
+import { readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { generateDiffString, isToolCallEventType, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const MAX_EXPANDED_LINES = 200;
+/** Diff lines shown under an edit or write row before expand; the rest stays behind the expand. */
+const COLLAPSED_DIFF_LINES = 10;
+/** Nested calls whose status the row shows while a codemode script runs. */
+const LIVE_CALL_COUNT = 6;
+/** Content snapshots of files about to be overwritten, kept per tool call until the write row reads one. */
+const MAX_SNAPSHOTS = 50;
 
-const STYLED_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", "ls"]);
+const STYLED_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", "ls", "codemode"]);
 
 type Theme = {
   fg(token: string, text: string): string;
   bold(text: string): string;
+  inverse?(text: string): string;
 };
 
 type ContentBlock = { type: string; text?: string };
+
+/** One nested tool call of a codemode script, as pi reports it in the result details. */
+type CodemodeCall = {
+  name: string;
+  args?: string;
+  status: "running" | "ok" | "error" | "cancelled";
+  durationMs?: number;
+  cost?: number;
+  error?: string;
+};
 
 type Result = {
   content?: ContentBlock[];
@@ -29,6 +47,10 @@ type View = {
   isError: boolean;
   durationMs: number | undefined;
   result: Result | undefined;
+  /** Content of the file before `write` replaced it: null for a new file, undefined when unknown. */
+  previous: string | null | undefined;
+  /** When execution started, for the elapsed time while a script runs. */
+  startedAt: number | undefined;
 };
 
 type Row = {
@@ -39,7 +61,10 @@ type Row = {
   handledError: boolean;
   detail: string;
   items?: string[];
+  /** Plain output, shown expanded in the output color. */
   output: string[];
+  /** Already-styled lines: a diff, or a script and its nested calls. Shown capped until expanded. */
+  body?: string[];
 };
 
 function str(value: unknown): string {
@@ -66,6 +91,10 @@ function seconds(durationMs: number | undefined): string[] {
   if (durationMs === undefined) return [];
   const value = durationMs < 10000 ? (durationMs / 1000).toFixed(1) : Math.round(durationMs / 1000).toString();
   return [`${value}s`];
+}
+
+function milliseconds(durationMs: number): string {
+  return durationMs < 1000 ? `${Math.round(durationMs)}ms` : `${(durationMs / 1000).toFixed(1)}s`;
 }
 
 function fitLeft(text: string, budget: number): string {
@@ -125,6 +154,85 @@ function firstLine(text: string): string {
   return outputLines(text)[0] ?? "";
 }
 
+/** Added and removed lines of a display diff (`+12 text`, `-3 text`). */
+function countDiff(diff: string): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+")) added++;
+    else if (line.startsWith("-")) removed++;
+  }
+  return { added, removed };
+}
+
+const DIFF_LINE = /^([+-\s])(\s*\d*)\s(.*)$/;
+type DiffLine = { prefix: string; lineNum: string; content: string };
+
+/**
+ * A display diff (` 10 text`, `-3 text`, `+3 text`) as colored lines in the row's own
+ * theme: context dim, removed red, added green, and the changed words of a
+ * one-line edit inverted — the look of pi's built-in edit renderer.
+ */
+function diffBody(diff: string, theme: Theme): string[] {
+  if (!diff) return [];
+  const raw = diff.split("\n");
+  const parsed = raw.map((line) => {
+    const match = DIFF_LINE.exec(line);
+    return match ? { prefix: match[1], lineNum: match[2], content: match[3] } : undefined;
+  });
+  const out: string[] = [];
+  let i = 0;
+  while (i < parsed.length) {
+    const line = parsed[i];
+    if (!line) {
+      out.push(theme.fg("toolDiffContext", raw[i]));
+      i++;
+      continue;
+    }
+    if (line.prefix !== "-") {
+      out.push(line.prefix === "+" ? theme.fg("toolDiffAdded", `+${line.lineNum} ${line.content}`) : theme.fg("toolDiffContext", ` ${line.lineNum} ${line.content}`));
+      i++;
+      continue;
+    }
+    const removed: DiffLine[] = [];
+    for (let current = parsed[i]; current && current.prefix === "-"; current = parsed[i]) {
+      removed.push(current);
+      i++;
+    }
+    const added: DiffLine[] = [];
+    for (let current = parsed[i]; current && current.prefix === "+"; current = parsed[i]) {
+      added.push(current);
+      i++;
+    }
+    if (removed.length === 1 && added.length === 1) {
+      const { removedLine, addedLine } = intraLine(removed[0].content, added[0].content, theme);
+      out.push(theme.fg("toolDiffRemoved", `-${removed[0].lineNum} ${removedLine}`));
+      out.push(theme.fg("toolDiffAdded", `+${added[0].lineNum} ${addedLine}`));
+    } else {
+      for (const item of removed) out.push(theme.fg("toolDiffRemoved", `-${item.lineNum} ${item.content}`));
+      for (const item of added) out.push(theme.fg("toolDiffAdded", `+${item.lineNum} ${item.content}`));
+    }
+  }
+  return out;
+}
+
+/** Two versions of one line: the common start and end plain, the changed middle inverted. */
+function intraLine(removed: string, added: string, theme: Theme): { removedLine: string; addedLine: string } {
+  const inverse = (text: string): string => (theme.inverse ? theme.inverse(text) : text);
+  let start = 0;
+  while (start < removed.length && start < added.length && removed[start] === added[start]) start++;
+  let endRemoved = removed.length;
+  let endAdded = added.length;
+  while (endRemoved > start && endAdded > start && removed[endRemoved - 1] === added[endAdded - 1]) {
+    endRemoved--;
+    endAdded--;
+  }
+  return {
+    removedLine: `${removed.slice(0, start)}${inverse(removed.slice(start, endRemoved))}${removed.slice(endRemoved)}`,
+    addedLine: `${added.slice(0, start)}${inverse(added.slice(start, endAdded))}${added.slice(endAdded)}`,
+  };
+}
+
 function readRow(view: View): Row {
   const args = view.args;
   const rangeParts = [
@@ -181,6 +289,7 @@ function bashRow(view: View): Row {
   return row;
 }
 
+/** The edit's diff, always in the row: the first lines as they are, the whole of it behind expand. */
 function editRow(view: View): Row {
   const row: Row = {
     label: "Edit",
@@ -189,28 +298,53 @@ function editRow(view: View): Row {
     failed: false,
     handledError: false,
     detail: "",
-    output: outputLines(resultText(view.result)),
+    output: [],
   };
   const diff = str(view.result?.details?.diff);
-  if (diff) {
-    const added = diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).length;
-    const removed = diff.split("\n").filter((line) => line.startsWith("-") && !line.startsWith("---")).length;
+  const body = diffBody(diff, view.theme);
+  if (body.length > 0) {
+    const { added, removed } = countDiff(diff);
     row.facts.push(`+${added} −${removed}`);
+    row.body = body;
+  } else {
+    row.output = outputLines(resultText(view.result));
   }
   return row;
 }
 
+/**
+ * A write over an existing file is diffed against the content the `tool_call` hook
+ * snapshotted before the tool ran; a new file shows its size.
+ */
 function writeRow(view: View): Row {
-  const lines = countLines(str(view.args.content));
-  return {
+  const content = str(view.args.content);
+  const lines = countLines(content);
+  const row: Row = {
     label: "Write",
     target: shortPath(str(view.args.path), view.cwd),
-    facts: lines > 0 ? [`${lines} lines`] : [],
+    facts: [],
     failed: false,
     handledError: false,
     detail: "",
-    output: outputLines(resultText(view.result)),
+    output: [],
   };
+  if (view.previous === null) {
+    row.facts.push(`${lines} ${lines === 1 ? "line" : "lines"}`, "new file");
+  } else if (view.previous !== undefined) {
+    const { diff } = generateDiffString(view.previous, content);
+    const body = diffBody(diff, view.theme);
+    if (body.length > 0) {
+      const { added, removed } = countDiff(diff);
+      row.facts.push(`+${added} −${removed}`);
+      row.body = body;
+    } else {
+      row.facts.push("unchanged");
+    }
+  } else if (lines > 0) {
+    row.facts.push(`${lines} lines`);
+  }
+  if (!row.body) row.output = outputLines(resultText(view.result));
+  return row;
 }
 
 function searchTarget(args: Record<string, unknown>, view: View): string {
@@ -289,6 +423,116 @@ function lsRow(view: View): Row {
   return row;
 }
 
+const CODEMODE_HEADER = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/;
+
+/** The script's output: the result without pi's "Script completed … Output:" header block. */
+function codemodeOutput(result: Result | undefined): string {
+  if (!result?.content) return "";
+  const [first, ...rest] = result.content;
+  const blocks = first?.type === "text" && CODEMODE_HEADER.test(first.text ?? "") ? rest : result.content;
+  return blocks
+    .filter((block) => block.type === "text" && block.text)
+    .map((block) => block.text as string)
+    .join("\n");
+}
+
+function codemodeCalls(view: View): CodemodeCall[] {
+  const calls = view.result?.details?.calls;
+  return Array.isArray(calls) ? (calls as CodemodeCall[]) : [];
+}
+
+function statusIcon(status: CodemodeCall["status"], theme: Theme): string {
+  switch (status) {
+    case "running":
+      return theme.fg("warning", "…");
+    case "ok":
+      return theme.fg("success", "✓");
+    case "error":
+      return theme.fg("error", "✗");
+    default:
+      return theme.fg("muted", "⊘");
+  }
+}
+
+/** `read ×2 · bash ×1`: the tools a finished script called, in order of first use. */
+function callSummary(calls: CodemodeCall[]): string {
+  const order: string[] = [];
+  const counts = new Map<string, number>();
+  for (const call of calls) {
+    if (!counts.has(call.name)) order.push(call.name);
+    counts.set(call.name, (counts.get(call.name) ?? 0) + 1);
+  }
+  return order.map((name) => {
+    const count = counts.get(name) ?? 0;
+    return count === 1 ? name : `${name} ×${count}`;
+  }).join(" · ");
+}
+
+/** `read ✓ · bash …`: the latest calls with their status, while the script runs. */
+function liveCalls(calls: CodemodeCall[], theme: Theme): string {
+  return calls
+    .slice(-LIVE_CALL_COUNT)
+    .map((call) => `${call.name} ${statusIcon(call.status, theme)}`)
+    .join(" · ");
+}
+
+/** One nested call, as pi's own codemode renderer shows it: status, name, arguments, time, cost, error. */
+function callLine(call: CodemodeCall, theme: Theme): string {
+  let line = `${statusIcon(call.status, theme)} ${theme.fg("toolTitle", call.name)}`;
+  if (call.args) line += ` ${theme.fg("muted", call.args)}`;
+  if (call.durationMs !== undefined) line += ` ${theme.fg("dim", milliseconds(call.durationMs))}`;
+  if (call.cost) line += ` ${theme.fg("dim", `$${call.cost >= 0.01 ? call.cost.toFixed(2) : call.cost.toPrecision(2)}`)}`;
+  if (call.error) line += `\n    ${theme.fg("error", call.error.split("\n").join("\n    "))}`;
+  return line;
+}
+
+/**
+ * Codemode: a compact row like the others — what the script called, how long it
+ * took, how much it printed, and its first output line. Live call statuses while
+ * it runs; the script, every call and the full output behind expand.
+ */
+function codemodeRow(view: View): Row {
+  const theme = view.theme;
+  const calls = codemodeCalls(view);
+  const output = codemodeOutput(view.result);
+  const scriptLines = countLines(str(view.args.code));
+  const row: Row = {
+    label: "Codemode",
+    target: "",
+    facts: [],
+    failed: false,
+    handledError: true,
+    detail: "",
+    output: view.expanded ? outputLines(output) : [],
+    body: [],
+  };
+  if (view.isPartial) {
+    row.target = calls.length > 0 ? liveCalls(calls, theme) : `${scriptLines}-line script`;
+    if (view.startedAt !== undefined) row.facts.push(`${((Date.now() - view.startedAt) / 1000).toFixed(1)}s`);
+    return row;
+  }
+  const settled = view.result !== undefined;
+  row.target = calls.length > 0 ? callSummary(calls) : `${scriptLines}-line script`;
+  if (settled) {
+    row.facts.push(...seconds(view.durationMs));
+    const printed = countLines(output);
+    if (printed > 0) row.facts.push(`${printed} lines`);
+    if (view.result?.details?.fullOutputPath) row.facts.push("truncated");
+    if (view.isError) {
+      row.failed = true;
+      const error = /\nScript error:\n([^\n]*)/.exec(`\n${output}`);
+      row.detail = error?.[1] ?? firstLine(output);
+    } else {
+      row.detail = firstLine(output);
+    }
+  }
+  if (view.expanded) {
+    const script = outputLines(str(view.args.code).replace(/\r/g, "").trimEnd()).map((line) => theme.fg("dim", line));
+    row.body = [...script, ...calls.flatMap((call) => outputLines(callLine(call, theme)))];
+  }
+  return row;
+}
+
 function describe(view: View): Row {
   const builders: Record<string, (view: View) => Row> = {
     read: readRow,
@@ -298,6 +542,7 @@ function describe(view: View): Row {
     grep: grepRow,
     find: findRow,
     ls: lsRow,
+    codemode: codemodeRow,
   };
   const row = builders[view.name](view);
   if (view.isError && !row.handledError) {
@@ -322,7 +567,14 @@ function renderLines(view: View, width: number): string[] {
   const lines = [truncateToWidth(line, width, "…")];
   const indent = `${pad}  `;
   const detailBudget = Math.max(0, width - visibleWidth(indent));
+  const body = row.body ?? [];
   if (view.expanded) {
+    for (const bodyLine of body.slice(0, MAX_EXPANDED_LINES)) {
+      lines.push(indent + truncateToWidth(bodyLine, detailBudget, "…"));
+    }
+    if (body.length > MAX_EXPANDED_LINES) {
+      lines.push(indent + theme.fg("muted", `… ${body.length - MAX_EXPANDED_LINES} more lines`));
+    }
     for (const outputLine of row.output.slice(0, MAX_EXPANDED_LINES)) {
       lines.push(indent + truncateToWidth(theme.fg("toolOutput", outputLine), detailBudget, "…"));
     }
@@ -330,6 +582,12 @@ function renderLines(view: View, width: number): string[] {
       lines.push(indent + theme.fg("muted", `… ${row.output.length - MAX_EXPANDED_LINES} more lines`));
     }
     return lines;
+  }
+  for (const bodyLine of body.slice(0, COLLAPSED_DIFF_LINES)) {
+    lines.push(indent + truncateToWidth(bodyLine, detailBudget, "…"));
+  }
+  if (body.length > COLLAPSED_DIFF_LINES) {
+    lines.push(indent + theme.fg("muted", `… ${body.length - COLLAPSED_DIFF_LINES} more lines`));
   }
   const detail = row.items ? packItems(row.items, detailBudget) : row.detail;
   if (detail) {
@@ -339,6 +597,25 @@ function renderLines(view: View, width: number): string[] {
 }
 
 export default function (pi: ExtensionAPI) {
+  /** File contents before `write` replaces them, by tool call id. The write row consumes its entry. */
+  const beforeWrite = new Map<string, string | null>();
+  pi.on("tool_call", async (event, ctx) => {
+    if (!isToolCallEventType("write", event)) return;
+    const path = event.input.path;
+    const absolute = isAbsolute(path) ? path : resolve(ctx.cwd, path);
+    let previous: string | null = null;
+    try {
+      previous = readFileSync(absolute, "utf8");
+    } catch {
+      previous = null;
+    }
+    if (beforeWrite.size >= MAX_SNAPSHOTS) {
+      const oldest = beforeWrite.keys().next().value;
+      if (oldest !== undefined) beforeWrite.delete(oldest);
+    }
+    beforeWrite.set(event.toolCallId, previous);
+  });
+
   pi.registerToolRenderer((toolName, next) => {
     if (!STYLED_TOOLS.has(toolName)) return next();
     return {
@@ -355,6 +632,7 @@ export default function (pi: ExtensionAPI) {
         view.isPartial = context.isPartial;
         view.isError = context.isError;
         view.durationMs = context.durationMs;
+        if (context.executionStarted && view.startedAt === undefined) view.startedAt = Date.now();
         return {
           render: (width: number) => renderLines(view, width),
           invalidate: () => {},
@@ -369,6 +647,10 @@ export default function (pi: ExtensionAPI) {
         view.isPartial = context.isPartial;
         view.isError = context.isError;
         view.durationMs = context.durationMs;
+        if (view.name === "write" && view.previous === undefined && beforeWrite.has(context.toolCallId)) {
+          view.previous = beforeWrite.get(context.toolCallId) ?? null;
+          beforeWrite.delete(context.toolCallId);
+        }
         return {
           render: () => [] as string[],
           invalidate: () => {},

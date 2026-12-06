@@ -1,7 +1,7 @@
 {
   "name": "pi-kit",
-  "version": "1.2.0",
-  "description": "My pi setup as one package: GLM tuning for Z.ai models, unified bottom chrome, compact tool rows, idle compaction and skills.",
+  "version": "1.4.0",
+  "description": "My pi setup as one package: zero-config GLM tuning for Z.ai models with a router between GLM-5.4 and GLM-5.3-flash, subagents that work from an approved plan, bottom chrome, idle compaction and skills.",
   "type": "module",
   "keywords": [
     "pi-package",
@@ -10,6 +10,7 @@
   ],
   "license": "MIT",
   "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
@@ -19,6 +20,10 @@
     "extensions": [
       "./extensions/glm/index.ts",
       "./extensions/log-style.ts",
+      "./extensions/subagent/index.ts",
+      "./extensions/repair.ts",
+      "./extensions/plan-flow.ts",
+      "./extensions/context-analyzer.ts",
       "./extensions/idle-compact.ts",
       "./extensions/scheduler.ts",
       "./extensions/bottom/index.ts"
@@ -27,6 +32,9 @@
       "./skills/grilling",
       "./skills/brainstorm",
       "./skills/frontend-design"
+    ],
+    "prompts": [
+      "./prompts"
     ]
   },
   "devDependencies": {
@@ -37,7 +45,7 @@
     "typescript": "^5.9.0"
   },
   "scripts": {
-    "test": "node --test test/glm/*.test.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
     "check": "tsc --noEmit -p tsconfig.json"
   }
 }

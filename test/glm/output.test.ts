@@ -27,7 +27,8 @@ test("compaction settings resolve model override, then ordinary value, then pi d
 	assert.deepEqual(compactionSettingsFor(pi({ reserveTokens: 1000 }), model), { ...DEFAULT_COMPACTION_SETTINGS, reserveTokens: 1000 });
 	assert.deepEqual(compactionSettingsFor(pi({ reserveTokens: 1000, modelOverrides: { "zai/glm-5.4": { reserveTokens: 7000 } } }), model), { ...DEFAULT_COMPACTION_SETTINGS, reserveTokens: 7000 });
 	assert.deepEqual(compactionSettingsFor(pi({ reserveTokens: -5 }), model), { enabled: true, reserveTokens: DEFAULT_COMPACTION_SETTINGS.reserveTokens, keepRecentTokens: DEFAULT_COMPACTION_SETTINGS.keepRecentTokens }, "invalid values fall back");
-	assert.deepEqual(recommendedCompactionOverride(model), { reserveTokens: 131_072 });
+	assert.deepEqual(recommendedCompactionOverride(model), { reserveTokens: 131_072, keepRecentTokens: 65_536 }, "room for a full answer, 64k kept verbatim");
+	assert.equal(recommendedCompactionOverride({ ...model, contextWindow: 0 }).keepRecentTokens, DEFAULT_COMPACTION_SETTINGS.keepRecentTokens, "unknown window: pi's default");
 });
 
 test("contextPressure is usage over pi's compaction threshold", () => {

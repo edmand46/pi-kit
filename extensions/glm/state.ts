@@ -2,9 +2,12 @@
  * Per-session in-memory state shared by all glm handlers. Nothing here is
  * persisted; a new session or a reload starts clean.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Model } from "@earendil-works/pi-ai";
 import type { GlmConfig } from "./config.ts";
+
+/** pi's catalog api id for virtual models (`VIRTUAL_MODEL_API` in pi's core, not exported from the package root). */
+export const VIRTUAL_MODEL_API = "pi-virtual";
 
 /** Everything the modules need, passed to handlers instead of globals. */
 export interface GlmRuntime {
@@ -55,6 +58,8 @@ export interface GlmState {
 	lastGuard: GuardRecord | undefined;
 	/** Provider/model of the last request glm saw, for the `/glm` status. */
 	lastModel: { provider: string; id: string } | undefined;
+	/** Under a virtual selection, the id of the physical model pi routed the last request to. */
+	lastPhysical: string | undefined;
 }
 
 export function createState(): GlmState {
@@ -73,6 +78,7 @@ export function createState(): GlmState {
 		lastOutput: undefined,
 		lastGuard: undefined,
 		lastModel: undefined,
+		lastPhysical: undefined,
 	};
 }
 
@@ -85,13 +91,30 @@ export function resetRunState(state: GlmState): void {
 	state.remindersThisTurn = 0;
 }
 
-export function noteModel(state: GlmState, model: Model<any> | undefined): void {
-	state.lastModel = model ? { provider: model.provider, id: model.id } : undefined;
+/** Record the model of a request; `physical` is the routed model under a virtual selection. */
+export function noteModel(state: GlmState, model: Model<any> | undefined, physical?: string): void {
+	state.lastModel = model ? { provider: model.provider, id: physical ?? model.id } : undefined;
+	state.lastPhysical = physical !== undefined && physical !== model?.id ? physical : undefined;
+}
+
+export function isVirtual(model: Model<any> | undefined): boolean {
+	return model?.api === VIRTUAL_MODEL_API;
+}
+
+/**
+ * The model the next request will go to. Under a virtual selection that is the
+ * physical model of the last request (the router keeps a turn on it), whose
+ * window and compaction override apply; anything else is the selection itself.
+ */
+export function routedModel(ctx: Pick<ExtensionContext, "modelRegistry">, model: Model<any>, state: GlmState): Model<any> {
+	if (!isVirtual(model) || !state.lastPhysical) return model;
+	return ctx.modelRegistry.find(model.provider, state.lastPhysical) ?? model;
 }
 
 /** glm is active for the configured provider ids, or for OpenAI-compatible models on the configured hosts. */
 export function isGlm(model: Model<any> | undefined, config: GlmConfig): model is Model<any> {
 	if (!model) return false;
+	if (isVirtual(model)) return config.router.enabled && model.id === config.router.id;
 	if (config.providers.includes(model.provider)) return true;
 	if (model.api !== "openai-completions" || !model.baseUrl) return false;
 	const host = hostnameOf(model.baseUrl);

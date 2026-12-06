@@ -1,36 +1,57 @@
 {
   "theme": "dark",
+  "quietStartup": "header",
+  "steeringMode": "all",
   "defaultProvider": "zai",
-  "defaultModel": "glm-5.4",
-  "defaultThinkingLevel": "max",
-  "hideThinkingBlock": true,
-  "enableInstallTelemetry": false,
-  "collapseChangelog": false,
-  "defaultProjectTrust": "ask",
-  "httpIdleTimeoutMs": 600000,
-  "retry": { "maxRetries": 10 },
+  "defaultModel": "glm-auto",
+  "enabledModels": [
+    "zai/glm-auto",
+    "zai/glm-5.4"
+  ],
   "terminal": {
     "showTerminalProgress": true
+  },
+  "hideThinkingBlock": true,
+  "collapseChangelog": false,
+  "defaultProjectTrust": "ask",
+  "defaultThinkingLevel": "high",
+  "modelThinkingLevels": {
+    "zai/glm-auto": "high",
+    "zai/glm-5.4": "high"
+  },
+  "httpIdleTimeoutMs": 600000,
+  "retry": {
+    "maxRetries": 10
+  },
+  "notices": {
+    "cacheMisses": true
   },
   "packages": [
     "git:github.com/edmand46/pi-kit",
     "npm:@juicesharp/rpiv-todo",
     "npm:@juicesharp/rpiv-ask-user-question",
     "npm:@juicesharp/rpiv-advisor",
-    "npm:pi-memory",
     "npm:pi-web-access",
     "git:github.com/johnlindquist/pi-emphasis"
   ],
   "defaultTools": [
     "+grep",
     "+find",
-    "+ls"
+    "+ls",
+    "+codemode"
   ],
   "compaction": {
     "reserveTokens": 120000,
     "keepRecentTokens": 20000,
     "modelOverrides": {
-      "zai/glm-5.4": { "reserveTokens": 131072 }
+      "zai/glm-auto": {
+        "reserveTokens": 131072,
+        "keepRecentTokens": 65536
+      },
+      "zai/glm-5.4": {
+        "reserveTokens": 131072,
+        "keepRecentTokens": 65536
+      }
     }
   }
 }
