@@ -65,7 +65,7 @@ function tick(i) {
 	writeRunState(agentDir, state);
 }
 
-function end() {
+async function end() {
 	for (const child of children) {
 		if (child.status === "running") {
 			child.status = "completed";
@@ -76,12 +76,15 @@ function end() {
 	}
 	state.endedAt = now();
 	writeRunState(agentDir, state);
+	// The loops never exit by themselves: end them, then the terminals can go.
+	for (const address of addresses) if (address) spawnSync(hc, ["kill", address]);
+	await new Promise((resolve) => setTimeout(resolve, 1500));
 	for (const address of addresses) if (address) spawnSync(hc, ["rm", address]);
 	console.log(`demo run ${runId} ended`);
 	process.exit(0);
 }
-process.on("SIGINT", () => end());
-process.on("SIGTERM", () => end());
+process.on("SIGINT", () => void end());
+process.on("SIGTERM", () => void end());
 
 writeRunState(agentDir, state);
 console.log(`demo run ${runId}: ${addresses.filter(Boolean).length} terminals (${addresses.join(", ")}), ${durationMs / 1000}s — the sidebar list under Agents; Ctrl-C to end`);
@@ -90,7 +93,7 @@ const timer = setInterval(() => {
 	i += 1;
 	if (now() - started - 80_000 > durationMs) {
 		clearInterval(timer);
-		end();
+		void end();
 		return;
 	}
 	tick(i);

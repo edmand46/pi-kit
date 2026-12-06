@@ -10,7 +10,7 @@ import * as path from "node:path";
 import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { Message } from "@earendil-works/pi-ai";
 import type { AgentSource } from "./agents.ts";
-import { buildHerdrArgv, hcExec, hcName, herdrMode, parseHcGet, parseHcRun, summarizeCall } from "./herdr.ts";
+import { buildHerdrArgv, hcExec, hcName, herdrMode, parseHcGet, parseHcRun, summarizeCall, type HerdrKeep } from "./herdr.ts";
 import type { CallState, ChildStatus, UsageState } from "./state-file.ts";
 
 const MAX_CALLS = 60;
@@ -221,6 +221,10 @@ export interface HerdrLaunch {
 	herdr: NonNullable<ReturnType<typeof herdrMode>>;
 	runId: string;
 	index: number;
+	/** The run's terminal names by child: the agent and the task's title. */
+	names?: string[];
+	/** What becomes of the terminals once the run is over. */
+	keep?: HerdrKeep;
 	/** The directory the events file lives in; removed by the caller. */
 	eventsDir: string;
 	previewPath: string;
@@ -248,10 +252,12 @@ export function launchHerdr(
 	const eventsPath = path.join(spec.eventsDir, `child-${spec.index}-${spec.runId}.jsonl`);
 	const argv = buildHerdrArgv({
 		hc: spec.herdr.hc,
-		name: hcName(agent, spec.index, spec.runId),
+		name: spec.names?.[spec.index - 1] ?? hcName(agent, spec.index, spec.runId),
 		cwd,
 		agent,
 		runId: spec.runId,
+		taskRow: result.taskRow,
+		rm: spec.keep === "never",
 		piInvocation: invocation,
 		eventsPath,
 		previewPath: spec.previewPath,

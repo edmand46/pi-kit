@@ -45,7 +45,7 @@ import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
 import { applyEvent, createRunningResult, emptyUsage, launchHerdr, launchPiped, type HerdrLaunch, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
-import { herdrMode, parsePlan, taskRowOf } from "./herdr.ts";
+import { hcLiveNames, hcNames, herdrKeep, herdrMode, parsePlan, programStatus, taskRowOf, forgetTerminals } from "./herdr.ts";
 import { type ChildState, newRunId, pruneRunStates, type RunState, RunWriter, type TodoItem } from "./state-file.ts";
 
 const MAX_PARALLEL_TASKS = 8;
@@ -693,8 +693,18 @@ export default function (pi: ExtensionAPI) {
 				todos: lastTodos,
 				children: [],
 			});
+			// Terminal names from each task's title (the plan's, when there is a plan), unique among the live terminals.
+			const titleFor = (task: string) => plan?.tasks.find((row) => row.n === taskRowOf(task))?.title ?? task.split(/\r?\n/, 1)[0].replace(/^#+\s*/, "");
+			const nameTasks: { agent: string; title?: string }[] = params.chain?.length
+				? params.chain.map((step) => ({ agent: step.agent, title: titleFor(step.task) }))
+				: params.tasks?.length
+					? params.tasks.map((task) => ({ agent: task.agent, title: titleFor(task.task) }))
+					: [{ agent: params.agent ?? "", title: titleFor(params.task ?? "") }];
+			const keep = herdrKeep(pi.getSettings());
+			const names = herdr && eventsDir ? hcNames(nameTasks, await hcLiveNames(herdr.hc, ctx.cwd), runId) : [];
 			const herdrLaunch: HerdrLaunch | undefined =
-				herdr && eventsDir ? { herdr, runId, index: 1, eventsDir, previewPath: PREVIEW_PATH, nodePath: process.execPath, env: forwardedEnv() } : undefined;
+				herdr && eventsDir ? { herdr, runId, index: 1, eventsDir, previewPath: PREVIEW_PATH, nodePath: process.execPath, env: forwardedEnv(), names, keep } : undefined;
+			let lastStatus = "";
 			const onUpdate: typeof rawOnUpdate = (partial) => {
 				rawOnUpdate?.(partial);
 				writer.update((state) => {
@@ -702,6 +712,15 @@ export default function (pi: ExtensionAPI) {
 					if (details) state.children = details.results.map((result, index) => ({ ...toChildState(result), index: index + 1 }));
 					state.todos = lastTodos;
 				});
+				// Herdr's agents list shows the parent as working on its children: `2/4 done · 1 working`.
+				const results = (partial.details as SubagentDetails | undefined)?.results ?? [];
+				const working = results.filter((result) => result.status === "running").length;
+				const done = results.filter((result) => result.status === "completed" || result.status === "failed").length;
+				const status = results.length ? `${done}/${results.length} done · ${working} working` : "";
+				if (herdr && ctx.hasUI && status && status !== lastStatus && process.stdout.isTTY) {
+					lastStatus = status;
+					process.stdout.write(programStatus(status));
+				}
 			};
 			try {
 			if (process.env.PIKIT_SUBAGENT) {
@@ -994,6 +1013,11 @@ export default function (pi: ExtensionAPI) {
 			} finally {
 				writer.end();
 				if (eventsDir) fs.rmSync(eventsDir, { recursive: true, force: true });
+				// `until-end`: the children's terminals go as the run ends; awaited, so a print-mode parent does not exit first.
+				if (herdr && keep === "until-end") {
+					const terminals = writer.state.children.map((child) => child.terminal).filter((terminal): terminal is string => Boolean(terminal));
+					await forgetTerminals(herdr.hc, ctx.cwd, agentDir, runId, terminals);
+				}
 			}
 		},
 

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEvent, createRunningResult, launchHerdr } from "../../extensions/subagent/child.ts";
-import { buildHerdrArgv, findHc, hcName, herdrMode, isHerdrTerminal, parseHcGet, parseHcRun, parsePlan, summarizeCall, taskRowOf } from "../../extensions/subagent/herdr.ts";
+import { buildHerdrArgv, findHc, hcName, hcNames, hcTitleName, herdrKeep, herdrMode, isHerdrTerminal, parseHcGet, parseHcRun, parsePlan, programStatus, slug, summarizeCall, taskRowOf } from "../../extensions/subagent/herdr.ts";
 import { newRunId, pruneRunStates, type RunState, RunWriter, runStatePath, writeRunState } from "../../extensions/subagent/state-file.ts";
 import { startMockZai } from "../helpers/mock-zai-server.ts";
 
@@ -59,6 +59,36 @@ test("hcName: a live-terminal name hc accepts, unique per child, under 32 charac
 	assert.ok(hcName("explorer", 3, runId).length <= 32);
 });
 
+test("hcNames: a child is named after its agent and its task's title, unique among them and the live terminals", () => {
+	const runId = newRunId();
+	assert.equal(hcTitleName("explorer", "Rewrite the status line", 1, runId), "explorer-rewrite-the-status-line");
+	assert.equal(hcTitleName("worker", "### Task 3 — Ship to GitHub and npm!", 3, runId), "worker-ship-to-github-and-npm", "a heading and a Task N prefix are markup");
+	assert.equal(hcTitleName("solver", "", 2, runId), `pi-solver-2-${runId}`, "no title: the plain name");
+	assert.ok(hcTitleName("worker", "a very long task title that goes on and on and on and on", 1, runId).length <= 32);
+	assert.equal(slug("Élan vital — ça va?"), "elan-vital-ca-va");
+	const names = hcNames([
+		{ agent: "explorer", title: "List the files" },
+		{ agent: "explorer", title: "List the files" },
+		{ agent: "worker", title: "Ship it" },
+	], ["worker-ship-it"]);
+	assert.deepEqual(names, ["explorer-list-the-files", "explorer-list-the-files-2", "worker-ship-it-3"], "a twin gets its index, a live name gets the next free number");
+	assert.ok(names.every((name) => /^[a-z0-9_-]{1,32}$/.test(name)), "every name is one hc accepts");
+});
+
+test("herdrKeep: settings win over the default, the env over settings, unknown values fall back", () => {
+	assert.equal(herdrKeep({}), "until-end");
+	assert.equal(herdrKeep({ subagent: { herdr: { keep: "always" } } }), "always");
+	assert.equal(herdrKeep({ subagent: { herdr: { keep: "never" } } }, {}), "never");
+	assert.equal(herdrKeep({ subagent: { herdr: { keep: "sometimes" } } }, {}), "until-end");
+	assert.equal(herdrKeep({ subagent: { herdr: { keep: "always" } } }, { PIKIT_SUBAGENT_KEEP: "never" }), "never");
+});
+
+test("programStatus: OSC 7501 as pi reports it, working on the message", () => {
+	const seq = programStatus("2/4 done · 1 working");
+	assert.ok(seq.startsWith("\x1b]7501;state=working:app=pi:msg=") && seq.endsWith("\x1b\\"));
+	assert.equal(Buffer.from(seq.slice(seq.indexOf("msg=") + 4, -2), "base64").toString("utf8"), "2/4 done · 1 working");
+});
+
 test("buildHerdrArgv: a background, unannounced core terminal that pipes pi through tee and the digest", () => {
 	const argv = buildHerdrArgv({
 		hc: "/usr/local/bin/hc",
@@ -76,6 +106,23 @@ test("buildHerdrArgv: a background, unannounced core terminal that pipes pi thro
 	for (const flag of ["--json", "--bg", "--no-notify"]) assert.ok(argv.includes(flag), flag);
 	assert.deepEqual(argv.slice(argv.indexOf("--name"), argv.indexOf("--name") + 2), ["--name", "pi-worker-1-abc"]);
 	assert.ok(argv.includes("herdr.agent=worker") && argv.includes("herdr.run=abc"));
+	assert.ok(!argv.includes("herdr.task=1") && !argv.includes("--rm"), "no plan row and kept: no task label, no --rm");
+	const labeled = buildHerdrArgv({
+		hc: "/usr/local/bin/hc",
+		name: "explorer-list-the-files",
+		cwd: "/work",
+		agent: "explorer",
+		runId: "abc",
+		taskRow: 2,
+		rm: true,
+		piInvocation: { command: "/bin/node", args: [] },
+		eventsPath: "/tmp/ev/child-2-abc.jsonl",
+		previewPath: "/kit/preview.mjs",
+		nodePath: "/bin/node",
+		env: {},
+	});
+	assert.ok(labeled.includes("herdr.task=2"), "the plan row is a label");
+	assert.ok(labeled.indexOf("--rm") < labeled.indexOf("--"), "--rm belongs to hc run, before the command");
 	const env = argv.slice(argv.indexOf("--") + 1);
 	assert.equal(env[0], "env");
 	for (const assignment of ["PIKIT_SUBAGENT=1", "PIKIT_EVENTS=/tmp/ev/child-1-abc.jsonl", "PIKIT_PREVIEW=/kit/preview.mjs", "PIKIT_NODE=/bin/node", "PI_CODING_AGENT_DIR=/agent"]) assert.ok(env.includes(assignment), assignment);

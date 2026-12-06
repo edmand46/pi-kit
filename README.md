@@ -203,14 +203,19 @@ runs the child on the dispatching session's model.
 - **Modes.** `single` (agent + task), `parallel` (up to 4 at once) and `chain` come from the
   example; pi-kit's flow uses single and parallel only.
 - **Herdr.** Inside a Herdr terminal (`HC_TERMINAL_ID` in the environment, `hc` on the PATH) every
-  child runs as a core terminal — `hc run`, with the agent as its parent — so Herdr lists it as a
-  helper under the agent's tab, `terminal.peek` shows a live digest of its work (the task, each tool
-  call and its outcome, the text as it streams; `extensions/subagent/preview.mjs`) and `hc kill`
-  ends it. Outside Herdr, or when `hc` cannot start it, the child is spawned directly, as before.
-  Every run also writes its state to `~/.pi/agent/subagents/<run>.json` — the plan's rows and their
-  dependencies when the tasks implement one, each child's status, current call and usage — for
-  Herdr's `pi-swarm` mod and anything else that wants to draw it; files older than a day are pruned
-  at the next run.
+  child runs as a core terminal — `hc run`, with the agent as its parent — named after its agent and
+  its task (`explorer-rewrite-the-status-line`) and labelled `herdr.agent`, `herdr.run` and, from a
+  plan, `herdr.task`, so Herdr lists it as a helper under the agent's tab; `terminal.peek` shows a
+  live digest of its work (the task, each tool call and its outcome, the text as it streams;
+  `extensions/subagent/preview.mjs`) and `hc kill` ends it. While the children work the parent
+  reports itself as working on them (`2/4 done · 1 working`, OSC 7501), which is what Herdr's agents
+  list shows in its row. Once the run is over their terminals are removed — `subagent.herdr.keep` in
+  `settings.json` says otherwise: `"always"` keeps them, `"never"` removes each as it exits
+  (`--rm`); `PIKIT_SUBAGENT_KEEP` overrides both. Outside Herdr, or when `hc` cannot start it, the
+  child is spawned directly, as before. Every run also writes its state to
+  `~/.pi/agent/subagents/<run>.json` — the plan's rows and their dependencies when the tasks
+  implement one, each child's status, current call and usage — for Herdr's `pi-swarm` mod and
+  anything else that wants to draw it; files older than a day are pruned at the next run.
 
 ### `log-style`
 

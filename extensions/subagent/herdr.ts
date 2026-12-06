@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { runStatePath, writeRunState } from "./state-file.ts";
 
 const HC_TIMEOUT_MS = 10_000;
 
@@ -53,12 +54,91 @@ export function hcName(agent: string, index: number, runId: string): string {
 	return `pi-${safe}-${index}-${runId}`.slice(0, 32);
 }
 
+/** The words of a text as terminal names allow them: lower-case letters, digits and dashes. */
+export function slug(text: string): string {
+	return text
+		.normalize("NFKD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.replace(/[^a-zA-Z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.toLowerCase();
+}
+
+/** A child's terminal name from its agent and its task's title: `explorer-rewrite-the-status-line`. Without a title, `hcName`. */
+export function hcTitleName(agent: string, title: string | undefined, index: number, runId: string): string {
+	// A heading or a "Task 3 —" prefix is markup, not a name.
+	const words = title?.replace(/^#+\s*/, "").replace(/^task\s+\d+\s*[—–:.-]+\s*/i, "");
+	const base = words ? `${slug(agent)}-${slug(words)}`.replace(/^-+|-+$/g, "") : "";
+	const name = base && base !== slug(agent) ? base : hcName(agent, index, runId);
+	// Cut at a word's end when the limit falls inside one.
+	const cut = name.slice(0, 32);
+	return cut.length < name.length && cut.includes("-") ? cut.slice(0, cut.lastIndexOf("-")).replace(/-+$/, "") || cut : cut;
+}
+
+/** Names for a run's children, each from its agent and title, unique among them and among the live terminals. */
+export function hcNames(tasks: { agent: string; title?: string }[], taken: Iterable<string> = [], runId = "x"): string[] {
+	const used = new Set(taken);
+	return tasks.map((task, index) => {
+		let name = hcTitleName(task.agent, task.title, index + 1, runId);
+		if (used.has(name)) {
+			const stem = name.slice(0, 29 - String(index + 1).length);
+			name = `${stem}-${index + 1}`;
+			for (let n = 2; used.has(name); n++) name = `${stem}-${index + 1}-${n}`.slice(0, 32);
+		}
+		used.add(name);
+		return name;
+	});
+}
+
+/** The names of the live terminals, so a run's names never collide with them. */
+export async function hcLiveNames(hc: string, cwd: string): Promise<Set<string>> {
+	try {
+		const { code, stdout } = await hcExec(hc, ["ls", "--json"], cwd);
+		if (code !== 0) return new Set();
+		return new Set((JSON.parse(stdout).terminals ?? []).map((terminal: { name?: string }) => terminal.name).filter(Boolean));
+	} catch {
+		return new Set();
+	}
+}
+
+/** What becomes of a child's terminal once the run is over: removed at the end, kept, or removed as each child exits. */
+export type HerdrKeep = "until-end" | "always" | "never";
+
+/** `subagent.herdr.keep` in settings.json, or `PIKIT_SUBAGENT_KEEP`; `until-end` by default. */
+export function herdrKeep(settings: unknown, env: NodeJS.ProcessEnv = process.env): HerdrKeep {
+	const fromSettings = (settings as { subagent?: { herdr?: { keep?: string } } } | undefined)?.subagent?.herdr?.keep;
+	const value = env.PIKIT_SUBAGENT_KEEP ?? fromSettings;
+	return value === "always" || value === "never" ? value : "until-end";
+}
+
+/** OSC 7501, the program status Herdr's agents list shows: pi as working, on a message. */
+export function programStatus(message: string): string {
+	return `\x1b]7501;state=working:app=pi:msg=${Buffer.from(message, "utf8").toString("base64")}\x1b\\`;
+}
+
+/** Removes finished child terminals and forgets them in the run's state, so no list keeps showing them. */
+export async function forgetTerminals(hc: string, cwd: string, agentDir: string, runId: string, terminals: string[]): Promise<void> {
+	for (const terminal of terminals) await hcExec(hc, ["rm", terminal], cwd);
+	const file = runStatePath(agentDir, runId);
+	try {
+		const state = JSON.parse(await fs.promises.readFile(file, "utf8"));
+		for (const child of state.children ?? []) if (terminals.includes(child.terminal)) child.terminal = null;
+		writeRunState(agentDir, state);
+	} catch {
+		/* the run's record is gone already */
+	}
+}
+
 export interface HerdrCommand {
 	hc: string;
 	name: string;
 	cwd: string;
 	agent: string;
 	runId: string;
+	/** The plan row the task implements, for the labels. */
+	taskRow?: number;
+	/** Remove the terminal as soon as it exits (`keep: never`). */
+	rm?: boolean;
 	/** The child pi's invocation, as `getPiInvocation` resolves it: an executable and its arguments. */
 	piInvocation: { command: string; args: string[] };
 	eventsPath: string;
@@ -91,6 +171,8 @@ export function buildHerdrArgv(command: HerdrCommand): string[] {
 		`herdr.agent=${command.agent}`,
 		"--label",
 		`herdr.run=${command.runId}`,
+		...(command.taskRow !== undefined ? ["--label", `herdr.task=${command.taskRow}`] : []),
+		...(command.rm ? ["--rm"] : []),
 		"--",
 		"env",
 		...envAssignments,
