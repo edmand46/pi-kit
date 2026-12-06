@@ -21,6 +21,14 @@ terminal.
 - **Layout.** Wide panels read left to right (depth becomes a column); a sidebar reads top to bottom
   and narrows the cards so a level fits. A panel under 220 px wide shows the list instead.
 
+## The chip
+
+As a floating block the mod draws only a chip while a run is live — `◐ swarm · 2 working · 2/4 ·
+1m 23s` — bottom right over the terminals, nothing when no run is going; a hover slides out a
+drawer listing the run's rows, a click opens the full graph in a tab. Set it up with a `floating`
+entry on the work column (`edge: bottom`, `align: end`, `peek: 210`); the panel shape is the same
+mod docked as a block.
+
 ## How it behaves
 
 The run shown is the focused terminal's run when it has one, else the newest live run, else the last

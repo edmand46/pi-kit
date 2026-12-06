@@ -6,7 +6,7 @@
 // except through Herdr's own peek, keep and focus commands.
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, focused, home, nextCommand, readTextFile, run, settings, theme, watchFolder } from "herdr";
+import { checking, focused, home, nextCommand, placement, readTextFile, run, settings, theme, watchFolder } from "herdr";
 import * as fs from "fs/promises";
 import { PAD, activityOf, edgeCurve, elapsed, factsOf, graphOf, isLive, layout, runStats, statusView } from "./graph.js";
 
@@ -251,9 +251,39 @@ export default class PiSwarm extends View {
     return v_flex().size_full().overflow_y_scrollbar().p(4).gap(2).children(rows);
   }
 
+  /**
+   * The floating copy: a chip while a run is live, nothing otherwise; the
+   * drawer beside it opens on hover and lists the run row by row. The chip
+   * opens the full graph in a tab.
+   */
+  renderChip(c, now, place) {
+    const run = this.run;
+    if (!isLive(run, now)) return null;
+    const stats = runStats(run, now);
+    const total = run.children.length;
+    const settled = stats.done + stats.failed;
+    const text = `swarm · ${stats.working} working · ${settled}/${total} · ${elapsed(now - run.startedAt, now)}`;
+    const chip = h_flex().id("chip").h(28).px(10).gap(7).items_center().rounded(14).bg(c.surface).border(1).border_color(c.border)
+      .cursor_pointer().hover((s) => s.bg(c.raised))
+      .on_click(() => this.openTab())
+      .child(this.glyph("running", 13, c.accent, c.accent))
+      .child(div().text_size(12).text_color(c.foreground).whitespace_nowrap().child(text));
+    // On a right edge the chip sits at the edge and the drawer hangs to its left, so the peek shows the chip alone.
+    const drawer = place.hovered || place.dragging
+      ? v_flex().ml(8).w(300).p(6).gap(2).rounded(10).bg(c.surface).border(1).border_color(c.border)
+          .child(h_flex().px(4).pb(4).gap(8).items_center()
+            .child(div().flex_1().min_w(0).truncate().text_size(12).font_weight(600).text_color(c.foreground).whitespace_nowrap().child(run.plan?.title ?? `${run.mode} run`))
+            .child(div().text_size(11).text_color(c.accent).cursor_pointer().child("open ↗").on_click(() => this.openTab())))
+          .children(this.orderedNodes().slice(0, 8).map((node) => this.listRow(c, node, now)))
+      : null;
+    return h_flex().items_end().children(drawer ? [drawer, chip] : [chip]);
+  }
+
   render(cx) {
     const c = theme();
     const now = Date.now();
+    const place = placement();
+    if (place) return this.renderChip(c, now, place) ?? div();
     const run = this.run;
     const narrow = this.size.width < LIST_BELOW;
     const graph = narrow || this.view === "list" ? false : true;
