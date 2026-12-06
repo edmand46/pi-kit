@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyEvent, createRunningResult } from "../../extensions/subagent/child.ts";
-import { summarizeCall, taskRowOf, taskTitle } from "../../extensions/subagent/task.ts";
+import { summarizeCall, taskRowOf, taskTitle, taskTitles } from "../../extensions/subagent/task.ts";
 
 test("summarizeCall names the tool and what it targets", () => {
 	assert.equal(summarizeCall("read", { path: "src/a.ts", offset: 3 }), "read src/a.ts");
@@ -21,6 +21,14 @@ test("taskRowOf finds the plan row a task text implements; taskTitle its heading
 	assert.equal(taskRowOf("just a task"), undefined);
 	assert.equal(taskTitle("### Task 2 — Rewrite the status line\n\nBody."), "Task 2 — Rewrite the status line");
 	assert.equal(taskTitle("just one line\nmore"), "just one line");
+});
+
+test("taskTitles: siblings that share a first line read apart by the first item of the list that follows; numbered when even that is the same", () => {
+	const preamble = "Answer each question from the code, with path:line evidence.";
+	const titles = taskTitles([`${preamble}\n1. Where is the gate read?\n2. Who calls it?`, `${preamble}\n1. What does the footer show?`, "Map the modules", `${preamble}\n- the router\n- the lanes`]);
+	assert.deepEqual(titles, ["1. Where is the gate read?", "1. What does the footer show?", "Map the modules", "- the router"]);
+	assert.deepEqual(taskTitles(["Review it", "Review it", "Review it"]), ["Review it", "Review it (2)", "Review it (3)"], "no list to tell them apart: numbered");
+	assert.deepEqual(taskTitles(["### Task 1 — One", "### Task 2 — Two"]), ["Task 1 — One", "Task 2 — Two"], "distinct headings stay as they are");
 });
 
 test("applyEvent: messages and usage as before, plus the live tool calls with their outcome and time", () => {

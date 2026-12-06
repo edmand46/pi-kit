@@ -5,11 +5,12 @@
  */
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import type { SingleResult } from "./child.ts";
+import { taskTitle, taskTitles } from "./task.ts";
 
 export const BAR_WIDTH = 8;
 const OVERALL_WIDTH = 12;
-/** The most a row's title, or its activity, takes; the row gives them what is left. */
-export const TITLE_WIDTH = 44;
+/** The most a row's title, or its activity, takes; the rows' columns are as wide as their longest, within this. */
+export const TITLE_WIDTH = 80;
 export const ACTIVITY_WIDTH = 44;
 
 /** The status colors, as pi theme names. */
@@ -108,7 +109,7 @@ export function rowOf(result: SingleResult, now: number): Row {
 		color,
 		icon: result.status === "running" ? "◐" : result.status === "completed" ? "✓" : failed ? "✗" : "○",
 		agent: result.agent,
-		title: cut(result.task.split(/\r?\n/, 1)[0].replace(/^#+\s*/, "").trim(), TITLE_WIDTH),
+		title: cut(taskTitle(result.task), TITLE_WIDTH),
 		activity: cut(activity, ACTIVITY_WIDTH),
 		elapsedMs,
 		calls: result.calls.length,
@@ -117,7 +118,9 @@ export function rowOf(result: SingleResult, now: number): Row {
 }
 
 export function rowsOf(results: SingleResult[], now: number): Row[] {
-	return results.map((result) => rowOf(result, now));
+	const rows = results.map((result) => rowOf(result, now));
+	const titles = taskTitles(results.map((result) => result.task));
+	return rows.map((row, i) => ({ ...row, title: cut(titles[i], TITLE_WIDTH) }));
 }
 
 /** The overall bar's cells: filled to the settled share; failures mark their share at the end. */

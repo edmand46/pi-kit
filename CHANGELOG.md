@@ -15,6 +15,11 @@
   on. The same shape as
   Kimi Code's `/swarm`, minus its fan-out tool; nothing is forced, and the text is what you tune
   when the model over- or under-delegates.
+- **subagent, rows.** Siblings that share a first line — the grilling's three explorer calls over
+  one "Answer each question from the code…" — read apart in the header and the rows by the first
+  item of the list that follows, numbered when even that is the same; the title and the activity
+  columns are as wide as their longest text instead of a fixed 44 cells, so a short "done" leaves no
+  hole before the time and the calls on a wide terminal, and a title runs to 80.
 
 ## [1.6.0] - 2026-12-06
 

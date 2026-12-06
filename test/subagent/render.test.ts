@@ -111,6 +111,42 @@ test("the row in pi's order: the header alone, the live view from the first part
 	}
 });
 
+/**
+ * The grilling's explorer calls share a preamble ("Answer each question from the code…") over three
+ * numbered lists: the header and the rows show the questions, not the preamble three times, and
+ * the columns take no more room than their content — no gap under a short "done".
+ */
+test("siblings that share a preamble read apart in the header and the rows; the columns are as wide as their content", async () => {
+	const tool = await loadTool();
+	const preamble = "Answer each question from the code in this repository, with path:line evidence. Quote short.";
+	const args = {
+		tasks: [
+			{ agent: "explorer", task: `${preamble}\n1. Where is the gate read?\n2. Who calls it?` },
+			{ agent: "explorer", task: `${preamble}\n1. What does the footer show?` },
+			{ agent: "explorer", task: `${preamble}\n1. Which rows of a plan are ready?` },
+		],
+	};
+	const { state, pass } = row();
+	try {
+		const header = pass(tool, args);
+		assert.ok(
+			header[1]?.endsWith("1. Where is the gate read?") && header[2]?.endsWith("1. What does the footer show?") && header[3]?.endsWith("1. Which rows of a plan are ready?"),
+			`the call shows the questions, not the preamble three times (${header.join(" | ")})`,
+		);
+		const results = args.tasks.map((t, i) => child("explorer", t.task, "completed", 40_000 + i * 1000));
+		const final = { content: [{ type: "text" as const, text: "" }], details: { mode: "parallel" as const, results, isError: false } };
+		// The call header still shows on this pass (no partial came before it); the rows are the lines with a bar.
+		const rows = pass(tool, args, final, false).filter((line) => line.startsWith("━"));
+		assert.equal(rows.length, 3, "a row per child");
+		assert.match(rows[0], /^━{8} ✓ explorer\s+1\. Where is the gate read\?\s+done\s+· \d+s$/);
+		assert.match(rows[1], /^━{8} ✓ explorer\s+1\. What does the footer show\?\s+done\s+· \d+s$/);
+		assert.match(rows[2], /^━{8} ✓ explorer\s+1\. Which rows of a plan are ready\? done\s+· \d+s$/, "the longest title sets the column: one cell to its status");
+		for (const line of rows) assert.ok(!/ {12,}/.test(line), `no gap under a short "done" (${JSON.stringify(line)})`);
+	} finally {
+		if (state.timer) clearInterval(state.timer);
+	}
+});
+
 /** pi's own row for the tool: what is on screen, and the live view's tick. */
 function piRow(tool: Tool, args: unknown, toolCallId: string) {
 	const component = new ToolExecutionComponent("subagent", toolCallId, args, {}, tool as never, { requestRender() {} } as never, process.cwd());

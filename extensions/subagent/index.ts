@@ -43,11 +43,11 @@ import {
 	type UsageRecord,
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, Markdown, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Component, Container, Markdown, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
 import { applyEvent, createRunningResult, emptyUsage, launchPiped, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
-import { taskRowOf } from "./task.ts";
+import { taskRowOf, taskTitles } from "./task.ts";
 import { ACTIVITY_WIDTH, BAR_WIDTH, costText, durationText, elapsedText, isFailed, overall, overallCells, type Row, rowsOf, TITLE_WIDTH } from "./view.ts";
 
 const MAX_PARALLEL_TASKS = 8;
@@ -912,11 +912,11 @@ function callHeader(args: Static<typeof SubagentParams>, theme: Theme): Text {
 			theme.fg("toolTitle", theme.bold("subagent ")) +
 			theme.fg("accent", `chain (${args.chain.length} steps)`) +
 			theme.fg("muted", ` [${scope}]`);
+		// Clean up {previous} placeholder for display; siblings that share a first line read apart, as in `tasks`.
+		const titles = taskTitles(args.chain.map((step) => step.task.replace(/\{previous\}/g, "").trim()));
 		for (let i = 0; i < Math.min(args.chain.length, 3); i++) {
 			const step = args.chain[i];
-			// Clean up {previous} placeholder for display
-			const cleanTask = step.task.replace(/\{previous\}/g, "").trim();
-			const preview = cleanTask.length > 40 ? `${cleanTask.slice(0, 40)}...` : cleanTask;
+			const preview = titles[i].length > 40 ? `${titles[i].slice(0, 40)}...` : titles[i];
 			text +=
 				"\n  " +
 				theme.fg("muted", `${i + 1}.`) +
@@ -932,8 +932,9 @@ function callHeader(args: Static<typeof SubagentParams>, theme: Theme): Text {
 			theme.fg("toolTitle", theme.bold("subagent ")) +
 			theme.fg("accent", `parallel (${args.tasks.length} tasks)`) +
 			theme.fg("muted", ` [${scope}]`);
-		for (const t of args.tasks.slice(0, 3)) {
-			const preview = t.task.length > 40 ? `${t.task.slice(0, 40)}...` : t.task;
+		const titles = taskTitles(args.tasks.map((t) => t.task));
+		for (const [i, t] of args.tasks.slice(0, 3).entries()) {
+			const preview = titles[i].length > 40 ? `${titles[i].slice(0, 40)}...` : titles[i];
 			text += `\n  ${theme.fg("accent", t.agent)}${theme.fg("dim", ` ${preview}`)}`;
 		}
 		if (args.tasks.length > 3) text += `\n  ${theme.fg("muted", `... +${args.tasks.length - 3} more`)}`;
@@ -995,17 +996,32 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 		cells.match(/[#>]+|\.+/g)?.map((run) => (run[0] === "." ? theme.fg("dim", "─".repeat(run.length)) : theme.fg(color as ThemeColor, "━".repeat(run.length)))).join("") ?? "";
 	/** `text` in exactly `width` cells, by display width: cut with an ellipsis, or padded. */
 	const fit = (text: string, width: number): string => truncateToWidth(text, width, "…", true);
-	// bar · icon · agent (8) · title · activity · facts; the title and the activity share what is left, a cell between them.
-	const rowLine = (row: Row, width: number): string => {
-		const facts = `${elapsedText(row.elapsedMs)}${row.calls ? ` · ${row.calls} calls` : ""}${row.cost ? ` · ${costText(row.cost)}` : ""}`;
-		const room = width - BAR_WIDTH - 2 - 8 - 1 - facts.length - 4;
-		const titleWidth = Math.min(TITLE_WIDTH, Math.max(12, Math.floor(room / 2)));
-		const activityWidth = Math.min(ACTIVITY_WIDTH, Math.max(0, room - titleWidth - 1));
-		const activity = activityWidth >= 8 ? ` ${theme.fg("dim", fit(row.activity, activityWidth))}` : "";
+	const factsOf = (row: Row): string => `${elapsedText(row.elapsedMs)}${row.calls ? ` · ${row.calls} calls` : ""}${row.cost ? ` · ${costText(row.cost)}` : ""}`;
+	/**
+	 * The columns the rows share, so they line up: bar · icon · agent (8) · title · activity · facts.
+	 * Each column is as wide as the longest of its texts — no gap to speak of under a short "done" —
+	 * within the narrowest row's room; the title keeps at least TITLE_MIN, the activity goes first.
+	 */
+	const TITLE_MIN = 12;
+	const columns = (rows: Row[], width: number): { titleW: number; activityW: number } => {
+		const room = Math.min(...rows.map((row) => width - BAR_WIDTH - 2 - 8 - 1 - factsOf(row).length - 4));
+		const longest = (texts: string[]): number => Math.max(0, ...texts.map((text) => visibleWidth(text)));
+		let activityW = Math.min(ACTIVITY_WIDTH, longest(rows.map((row) => row.activity)), Math.max(0, room - TITLE_MIN - 1));
+		if (activityW < 4) activityW = 0;
+		const titleW = Math.max(0, Math.min(TITLE_WIDTH, room - activityW - 1, longest(rows.map((row) => row.title))));
+		return { titleW, activityW };
+	};
+	const rowLine = (row: Row, cols: { titleW: number; activityW: number }): string => {
+		const activity = cols.activityW > 0 ? ` ${theme.fg("dim", fit(row.activity, cols.activityW))}` : "";
 		return (
-			`${barText(row.cells, row.color)} ${theme.fg(row.color as ThemeColor, row.icon)} ${theme.fg("toolTitle", theme.bold(row.agent.padEnd(8)))} ${fit(row.title, titleWidth)}${activity} ` +
-			theme.fg("dim", `· ${facts}`)
+			`${barText(row.cells, row.color)} ${theme.fg(row.color as ThemeColor, row.icon)} ${theme.fg("toolTitle", theme.bold(row.agent.padEnd(8)))} ${fit(row.title, cols.titleW)}${activity} ` +
+			theme.fg("dim", `· ${factsOf(row)}`)
 		);
+	};
+	const lines = (results: SingleResult[], now: number, width: number): string[] => {
+		const rows = rowsOf(results, now);
+		const cols = columns(rows, width);
+		return rows.map((row) => rowLine(row, cols));
 	};
 	const live = (now: number, width: number): string[] => {
 		const share = overall(details.results, undefined, now);
@@ -1016,12 +1032,12 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 			" " +
 			barText(overallCells(share), share.failed ? "warning" : share.running ? "accent" : "success") +
 			theme.fg("muted", ` ${Math.round(share.fraction * 100)}% · ${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""} · ${elapsedText(share.elapsedMs)}`);
-		return [head, ...rowsOf(details.results, now).map((row) => rowLine(row, width))];
+		return [head, ...lines(details.results, now, width)];
 	};
 	if (context.isPartial) return { render: (width: number) => live(Date.now(), width), invalidate: () => {} };
 	// Settled: the rows stay as a summary above each child's report.
 	const summaryRows: Component | null =
-		details.results.length > 1 ? { render: (width: number) => rowsOf(details.results, Date.now()).map((row) => rowLine(row, width)), invalidate: () => {} } : null;
+		details.results.length > 1 ? { render: (width: number) => lines(details.results, Date.now(), width), invalidate: () => {} } : null;
 
 	const mdTheme = getMarkdownTheme();
 
