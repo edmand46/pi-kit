@@ -289,7 +289,7 @@ test("integration: a text-only turn with a wave ready → one hidden continuatio
 	}
 });
 
-test("integration: the last row landed → the extension writes `status: done` and nothing else", async () => {
+test("integration: the last row landed → the extension writes `status: done` and nothing else, then lets go of the plan", async () => {
 	const server = await startMockZai();
 	const mock = await flowSession(server, [writeTool()]);
 	const plan = writePlan(mock, chain(1, 2, 3));
@@ -302,9 +302,16 @@ test("integration: the last row landed → the extension writes `status: done` a
 		const after = splitFrontmatter(readFileSync(plan, "utf8"));
 		assert.match(after.frontmatter, /^status: done$/m, "the extension wrote it at the turn's end");
 		assert.equal(after.body, splitFrontmatter(landed).body, "the body outside the frontmatter is unchanged");
-		assert.equal(customEntries<{ path: string | null }>(mock.session.sessionManager.getEntries(), "flow.plan").at(-1)?.data?.path, plan, "the write activated the plan by itself");
+		const activations = customEntries<{ path: string | null; done?: string }>(mock.session.sessionManager.getEntries(), "flow.plan");
+		assert.equal(activations.at(-2)?.data?.path, plan, "the write activated the plan by itself");
+		assert.deepEqual(activations.at(-1)?.data, { path: null, done: plan }, "and the last row landing let go of it");
 		assert.equal(customEntries(entries, "flow.nudge").length, 0, "a closed plan has nothing to nudge");
 		assert.equal(server.requests.length, 2, "the text-only turn after the write is not continued");
+
+		// No longer active: the next run carries no flow section and owes no `plan_next`.
+		server.setSteps([{ text: "ok" }]);
+		await recordedRun(mock, "привет");
+		assert.doesNotMatch(systemText(server, 2), /<flow>/, "the section is gone once the plan is done");
 	} finally {
 		mock.dispose();
 		await server.close();

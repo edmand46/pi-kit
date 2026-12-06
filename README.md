@@ -292,7 +292,8 @@ a second nudge in the same run is left alone.
 
 A plan this session writes as `status: approved` activates itself — no `/flow` needed. The model
 marks each landed row ` done` in the plan's Agent column; when the last row lands, the extension
-writes `status: done` itself — and nothing else into the file. A child sent with `task: "Task N"`
+writes `status: done` itself — and nothing else into the file — and then lets go of the plan, so no
+later run pays a `plan_next` for it. A child sent with `task: "Task N"`
 and a plan `spec` receives that row's `### Task N` section and the plan's Context.
 
 ### `swarm`

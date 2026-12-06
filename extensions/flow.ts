@@ -3,8 +3,9 @@
  * the Tasks table of a plan in .pikit/plans, computes the next wave of rows with
  * disjoint Files (at most 4) and hands the model the one ready `subagent` call.
  * The model marks rows `done` in the plan's Agent column; flow reads them, and
- * writes one thing itself: `status: done` when the last row lands. `plan_next`
- * is read-only and is the way back after a compaction: everything is recomputed
+ * writes one thing itself: `status: done` when the last row lands — then lets go
+ * of the plan, so no later run pays a `plan_next` for it. `plan_next` is
+ * read-only and is the way back after a compaction: everything is recomputed
  * from the file on every call.
  *
  * The active plan is a session entry (`flow.plan`): `/flow <plan>` sets it, a
@@ -554,8 +555,9 @@ export default function flow(pi: ExtensionAPI): void {
 		showStatus(ctx);
 	};
 
-	const deactivate = (ctx: UiContext): void => {
-		pi.appendEntry(FLOW_PLAN_CUSTOM_TYPE, { path: null });
+	/** The plan stops being the active one — by `/flow off`, or by itself once every row has landed (`done`: the plan that did). */
+	const deactivate = (ctx: UiContext, done?: string): void => {
+		pi.appendEntry(FLOW_PLAN_CUSTOM_TYPE, { path: null, ...(done ? { done } : {}) });
 		state.active = null;
 		showStatus(ctx);
 	};
@@ -599,9 +601,11 @@ export default function flow(pi: ExtensionAPI): void {
 		const loaded = loadPlan(state.active);
 		if (!loaded.ok) return undefined;
 		const { plan, wave } = loaded;
-		// The one write to the plan file: the last row landed.
+		// The one write to the plan file: the last row landed. The plan then stops being active, so
+		// no later run pays a `plan_next` for it; the report of the turn is the completion signal.
 		if (plan.status === "approved" && allDone(plan)) {
 			writeFileSync(state.active, withStatusDone(loaded.raw));
+			deactivate(ctx, state.active);
 			return undefined;
 		}
 		if (plan.status !== "approved" || plan.mode !== "agents") return undefined;
@@ -657,8 +661,12 @@ export default function flow(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.registerEntryRenderer<{ path?: unknown }>(FLOW_PLAN_CUSTOM_TYPE, (entry, _options, theme) =>
-		new Text(theme.fg("dim", typeof entry.data?.path === "string" ? `flow: ${entry.data.path}` : "flow: off"), 0, 0),
+	pi.registerEntryRenderer<{ path?: unknown; done?: unknown }>(FLOW_PLAN_CUSTOM_TYPE, (entry, _options, theme) =>
+		new Text(
+			theme.fg("dim", typeof entry.data?.path === "string" ? `flow: ${entry.data.path}` : typeof entry.data?.done === "string" ? `flow: ${entry.data.done} — all rows done, no longer active` : "flow: off"),
+			0,
+			0,
+		),
 	);
 	pi.registerEntryRenderer<{ wave?: unknown }>(FLOW_NUDGE_CUSTOM_TYPE, (entry, _options, theme) =>
 		new Text(theme.fg("dim", nudgeLine(entry.data?.wave)), 0, 0),
