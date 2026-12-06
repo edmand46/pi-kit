@@ -629,17 +629,9 @@ async function executeDelegation(
 		const hasSingle = Boolean(params.agent && params.task);
 		const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle);
 
-		// A child still marked running or pending when the call ends was aborted along with it.
 		const makeDetails =
 			(mode: "single" | "parallel" | "chain", forceError = false) =>
-			(results: SingleResult[]): SubagentDetails => {
-				const settled = results.map((result) =>
-					result.status === "running" || result.status === "pending"
-						? { ...result, status: "aborted" as const, errorMessage: result.errorMessage ?? "Subagent was aborted", endedAt: result.endedAt ?? Date.now() }
-						: result,
-				);
-				return { mode, results: settled, isError: forceError || settled.some(isFailedResult) };
-			};
+			(results: SingleResult[]): SubagentDetails => ({ mode, results, isError: forceError || results.some(isFailedResult) });
 
 		if (modeCount !== 1) {
 			const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
@@ -897,6 +889,23 @@ async function executeDelegation(
 			content: [{ type: "text", text: `Invalid parameters. Available agents: ${available}` }],
 			details: makeDetails("single", true)([]),
 		};
+}
+
+/**
+ * A child still marked running or pending when the call ends was aborted along with it. Applied to the
+ * final result only: the partials along the way must keep saying `running`, or the live view draws
+ * every child as failed.
+ */
+export function settleResult(result: AgentToolResult<SubagentDetails>): AgentToolResult<SubagentDetails> {
+	const details = result.details;
+	if (!details) return result;
+	const results = details.results.map((child) =>
+		child.status === "running" || child.status === "pending"
+			? { ...child, status: "aborted" as const, errorMessage: child.errorMessage ?? "Subagent was aborted", endedAt: child.endedAt ?? Date.now() }
+			: child,
+	);
+	if (results.every((child, i) => child === details.results[i])) return result;
+	return { ...result, details: { ...details, results, isError: details.isError || results.some(isFailedResult) } };
 }
 
 /** The call before any result: the mode, the scope and the tasks. */
@@ -1363,7 +1372,7 @@ export default function (pi: ExtensionAPI) {
 
 		async execute(_toolCallId, params, signal, rawOnUpdate, ctx) {
 			try {
-				return await executeDelegation(params, signal, rawOnUpdate, ctx, pi);
+				return settleResult(await executeDelegation(params, signal, rawOnUpdate, ctx, pi));
 			} finally {
 				if (ctx.hasUI) ctx.ui.setStatus("subagent", undefined);
 			}

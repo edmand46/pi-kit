@@ -13,12 +13,36 @@ import { test } from "node:test";
 import type { Message } from "@earendil-works/pi-ai";
 import { builtinAgentsDir, discoverAgents, parseAgentFile, resolveAgentModel, resolveRouterModels } from "../../extensions/subagent/agents.ts";
 import { DEFAULT_CONFIG } from "../../extensions/glm/config.ts";
-import { buildPiArgs, readSpecStatus, specGate, usageRecords } from "../../extensions/subagent/index.ts";
+import { buildPiArgs, readSpecStatus, settleResult, specGate, usageRecords } from "../../extensions/subagent/index.ts";
 import { createMockSession, MOCK_API_KEY } from "../helpers/session.ts";
-import { startMockZai } from "../helpers/mock-zai-server.ts";
+import { startMockZai, type MockStep } from "../helpers/mock-zai-server.ts";
+import { createRunningResult } from "../../extensions/subagent/child.ts";
 
 const SUBAGENT_EXTENSION = fileURLToPath(new URL("../../extensions/subagent/index.ts", import.meta.url));
-const PIKIT_SUBAGENT = process.env.PIKIT_SUBAGENT;
+
+/** A session whose subagent children are real `pi` processes: the catalog from the isolated agent dir, the key from the env. */
+const SAVED_KEY = process.env.ZAI_API_KEY;
+const SAVED_PI = process.env.PIKIT_PI;
+async function realChildren(steps: MockStep[]) {
+	const server = await startMockZai(steps);
+	const mock = await createMockSession({ server, extensionPaths: [SUBAGENT_EXTENSION], catalog: ["glm-5.4", "glm-5.3-flash"], activeTools: ["subagent"] });
+	// The child is a real pi: it reads the catalog from models.json in the isolated agent dir and the key from the env.
+	writeFileSync(join(mock.agentDir, "models.json"), JSON.stringify({ providers: { zai: { baseUrl: `${server.url}/api/coding/paas/v4` } } }));
+	process.env.ZAI_API_KEY = MOCK_API_KEY;
+	process.env.PIKIT_PI = "pi"; // under node --test, argv[1] is this test file, not pi's entry
+	return {
+		server,
+		mock,
+		async close() {
+			if (SAVED_KEY === undefined) delete process.env.ZAI_API_KEY;
+			else process.env.ZAI_API_KEY = SAVED_KEY;
+			if (SAVED_PI === undefined) delete process.env.PIKIT_PI;
+			else process.env.PIKIT_PI = SAVED_PI;
+			mock.dispose();
+			await server.close();
+		},
+	};
+}
 
 const SAVED_AGENT_DIR = process.env.PI_CODING_AGENT_DIR;
 /** Points the agent directory at a fresh temp dir for the rest of a test (user agent files, glm.json). */
@@ -180,22 +204,35 @@ test("usageRecords sums a child's assistant messages per model, in pi.appendUsag
 	assert.deepEqual(usageRecords([], "worker"), []);
 });
 
+test("settleResult: a child still running or pending at the end counts as aborted; a settled one stays as it is", () => {
+	const running = createRunningResult("worker", "a");
+	const pending = createRunningResult("explorer", "b");
+	pending.status = "pending";
+	const done = createRunningResult("solver", "c");
+	done.status = "completed";
+	done.endedAt = 5;
+	const settled = settleResult({ content: [], details: { mode: "parallel", results: [running, pending, done], isError: false } });
+	assert.deepEqual(
+		settled.details.results.map((r: { status: string }) => r.status),
+		["aborted", "aborted", "completed"],
+	);
+	assert.equal(settled.details.results[0].errorMessage, "Subagent was aborted");
+	assert.equal(typeof settled.details.results[0].endedAt, "number");
+	assert.equal(settled.details.results[2], done, "a settled child is kept as is");
+	assert.equal(settled.details.isError, true);
+	const untouched = { content: [], details: { mode: "single" as const, results: [done], isError: false } };
+	assert.equal(settleResult(untouched), untouched, "nothing to settle: the same result");
+	assert.equal(settleResult({ content: [], details: { mode: "chain", results: [], isError: true } }).details.isError, true, "a forced error stays");
+	const bare = { content: [{ type: "text" as const, text: "x" }], details: undefined };
+	assert.equal(settleResult(bare as never), bare, "no details: the same result");
+});
+
 test("integration: explorer answers through a real pi child on flash, read-only, with the mock key", { timeout: 90_000 }, async () => {
-	const server = await startMockZai([
+	const { server, mock, close } = await realChildren([
 		{ toolCalls: [{ name: "subagent", arguments: { agent: "explorer", task: "What is 2+2? One line." } }] },
 		{ text: "## Answers\n### What is 2+2?\n4" },
 		{ text: "The explorer says 4." },
 	]);
-	const mock = await createMockSession({
-		server,
-		extensionPaths: [SUBAGENT_EXTENSION],
-		catalog: ["glm-5.4", "glm-5.3-flash"],
-		activeTools: ["subagent"],
-	});
-	// The child is a real pi: it reads the catalog from models.json in the isolated agent dir and the key from the env.
-	writeFileSync(join(mock.agentDir, "models.json"), JSON.stringify({ providers: { zai: { baseUrl: `${server.url}/api/coding/paas/v4` } } }));
-	process.env.ZAI_API_KEY = MOCK_API_KEY;
-	process.env.PIKIT_PI = "pi"; // under node --test, argv[1] is this test file, not pi's entry
 	try {
 		await mock.run("ask an explorer what 2+2 is");
 		assert.equal(server.requests.length, 3, "main → child → main");
@@ -218,11 +255,29 @@ test("integration: explorer answers through a real pi child on flash, read-only,
 		assert.equal(usage?.note, "explorer");
 		assert.ok((usage?.usage.input ?? 0) > 0);
 	} finally {
-		if (PIKIT_SUBAGENT === undefined) delete process.env.ZAI_API_KEY;
-		else process.env.ZAI_API_KEY = PIKIT_SUBAGENT;
-		delete process.env.PIKIT_PI;
-		mock.dispose();
-		await server.close();
+		await close();
+	}
+});
+
+test("integration: while a child works every partial says running, none aborted; the final result is settled", { timeout: 90_000 }, async () => {
+	const { close } = await realChildren([{ toolCalls: [{ name: "bash", arguments: { command: "echo hi" } }] }, { text: "4" }]);
+	try {
+		let tool: any;
+		const pi = new Proxy({} as Record<string, unknown>, { get: (_t, key) => (key === "registerTool" ? (d: any) => (tool = d) : () => () => {}) });
+		(await import(SUBAGENT_EXTENSION)).default(pi as never);
+		const seen: Array<{ status: string; isError: boolean; error: string | undefined }> = [];
+		const ctx = { cwd: process.cwd(), model: { provider: "zai", id: "glm-5.4" }, thinkingLevel: "high", hasUI: false, ui: {}, isProjectTrusted: () => false };
+		const final = await tool.execute("c1", { agent: "explorer", task: "What is 2+2? One line." }, undefined, (partial: any) => {
+			const r = partial.details.results[0];
+			seen.push({ status: r.status, isError: partial.details.isError, error: r.errorMessage });
+		}, ctx);
+		assert.ok(seen.length > 0, "the child streamed partials");
+		assert.deepEqual([...new Set(seen.map((s) => s.status))], ["running"], "every partial says running");
+		assert.ok(seen.every((s) => !s.isError && s.error === undefined), "none is an error");
+		assert.equal(final.details.results[0].status, "completed");
+		assert.equal(final.details.isError, false);
+	} finally {
+		await close();
 	}
 });
 
