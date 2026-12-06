@@ -9,8 +9,11 @@ import { createRunningResult, type SingleResult } from "../../extensions/subagen
 import { applyEvent } from "../../extensions/subagent/child.ts";
 
 const EXTENSION = fileURLToPath(new URL("../../extensions/subagent/index.ts", import.meta.url));
-const theme = { fg: (_token: string, text: string) => text, bold: (text: string) => text };
+/** Colors as escape codes, as the real theme emits them; `plain` strips them. */
+const theme = { fg: (token: string, text: string) => `\x1b[${token.length}m${text}\x1b[0m`, bold: (text: string) => text };
 const plain = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd();
+/** The bar as drawn: filled blocks and dim blocks alike read as blocks once the colors are stripped. */
+const shape = (line: string): string => plain(line).replace(/[█]+/g, (m) => m).replace(/^(.)█+/, "$1");
 
 function child(agent: string, task: string, status: SingleResult["status"], ago: number): SingleResult {
 	const result = createRunningResult(agent, task);
@@ -57,18 +60,20 @@ test("the row: the call header alone, then the live view with a bar per child, t
 		const lines = live.render(120).map(plain);
 		assert.equal(lines.filter((line) => line.includes("Part 1 — architecture")).length, 0, "the call header gives way to the live view");
 		assert.match(lines[0], /^subagent parallel · 1\/3 done · 1 running · /);
-		assert.match(lines[1], /^███████░░░░░░░░░░░░░ 33%$/, "a third of twenty cells");
+		assert.match(lines[1], /^█{7}█{13} 33%$/, "a third of twenty cells");
 		assert.equal(lines.length, 2 + results.length, "a header, the overall bar, and a row per child");
-		assert.match(lines[2], /^██████████ ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
-		assert.match(lines[3], /^░+███░+ ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
-		assert.match(lines[4], /^░░░░░░░░░░ ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
+		assert.match(lines[2], /^█{10} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
+	const raw = live.render(120) as readonly string[];
+	assert.match(raw[1].toLowerCase(), /^\x1b\d+m█{7}\x1b\[0m\x1b\d+m█{13}\x1b\[0m 33%/, "the share colored, the rest dim: a track");
+		assert.match(lines[3], /^█{10} ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
+		assert.match(lines[4], /^█{10} ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
 		assert.ok(lines.every((line) => line.length <= 120), "no line wider than the terminal");
 		assert.ok(state.timer, "the view ticks while partial");
 
 		// A narrow terminal: the title and the activity give, the bar and the facts stay.
 		const narrow = (live.render(70) as readonly string[]).map(plain);
 		assert.ok(narrow.every((line) => line.length <= 70), `every line fits 70 (${narrow.map((line) => line.length).join(",")})`);
-		assert.match(narrow[3], /^░+███░+ ◐ solver\s+Task 2.*…\s*edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the bar and the facts stay");
+		assert.match(narrow[3], /^█{10} ◐ solver\s+Task 2.*…\s*edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the bar and the facts stay");
 		assert.match(narrow[2], /^██████████ ✓ explorer\s+Task 1.*…\s*done\s+· \d+s$/, "so is a long title");
 
 		context.isPartial = false;

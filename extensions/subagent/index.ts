@@ -974,7 +974,10 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 
 	// A bar per child: full once settled, a block running along it while it works, empty while it waits.
 	type ThemeColor = Parameters<typeof theme.fg>[0];
-	const barText = (cells: string, color: string): string => theme.fg(color as ThemeColor, cells.replace(/[#>]/g, "█").replace(/\./g, "░"));
+	// The bar as a track: filled cells in the row's color, empty ones as dim blocks (light shade glyphs
+	// all but vanish in some fonts).
+	const barText = (cells: string, color: string): string =>
+		cells.match(/[#>]+|\.+/g)?.map((run) => (run[0] === "." ? theme.fg("dim", "█".repeat(run.length)) : theme.fg(color as ThemeColor, "█".repeat(run.length)))).join("") ?? "";
 	/** `text` in exactly `width` cells: cut with an ellipsis, or padded. */
 	const fit = (text: string, width: number): string => (width <= 0 ? "" : text.length > width ? `${text.slice(0, width - 1)}…` : text.padEnd(width));
 	// bar · icon · agent (8) · title · activity · facts; the title and the activity share what is left.
