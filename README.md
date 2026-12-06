@@ -28,6 +28,7 @@ scheduled prompts and the skills I work with.
 | Skill | [`frontend-design`](#skills) | Aesthetic direction, typography, palette, layout and motion |
 | Beside it | [`Companion packages`](#companion-packages) | rpiv-todo, rpiv-ask-user-question, rpiv-advisor, pi-web-access |
 | Beside it | [`config/`](#configuration) | A copy of `~/.pi/agent`, so a new machine can be rebuilt from here |
+| Beside it | [`pi-swarm`](#herdr) | A mod for the Herdr desktop app: a run as a live graph of tasks and agents |
 
 ## Install
 
@@ -491,6 +492,25 @@ override something.
 The `pi-web-access` config is not backed up with its keys:
 [`config/web-search.example.json`](config/web-search.example.json) carries the routing and the model
 with `<redacted>` in both key fields. Fill in your own keys after copying it.
+
+## Herdr
+
+[Herdr](https://herdr.dev) runs terminals and agents as spaces and tabs; inside a Herdr terminal
+pi-kit's subagents become terminals of its own (see [subagent](#subagent)). `herdr/pi-swarm/` is a
+mod for the Herdr desktop app that draws a run as a live graph: the plan's tasks and the agents on
+them — or the children of an ad-hoc call — as cards joined by their dependencies, each card showing
+what its agent is doing now. Click a card to peek at the child's terminal; right-click keeps it as a
+pane. It reads `~/.pi/agent/subagents/*.json` and nothing else.
+
+![pi swarm](herdr/pi-swarm/preview.png)
+
+```bash
+npm run herdr:install   # copies the mod into ~/.config/herdr-app/mods and checks it
+```
+
+Herdr docks it on the right the first time it sees the folder; from then on the layout decides.
+Keys inside the panel: `g` graph or list, `j`/`k` select, `enter` peek, `t` open in a tab. The
+graph's layout and status logic is pure (`graph.js`) and tested by pi-kit.
 
 ## Develop
 
