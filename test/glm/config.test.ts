@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG, mergeConfig } from "../../extensions/glm/config.ts";
 
 test("the glm.json example in the README is exactly the default config", () => {
 	const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
-	const match = readme.match(/`\/glm` prints the model[\s\S]*?```json\n([\s\S]*?)\n```/);
+	const match = readme.match(/<!-- glm\.json defaults -->[\s\S]*?```json\n([\s\S]*?)\n```/);
 	assert.ok(match, "glm.json block found");
 	assert.deepEqual(JSON.parse(match[1]), DEFAULT_CONFIG);
 	assert.deepEqual(mergeConfig(DEFAULT_CONFIG, JSON.parse(match[1])), DEFAULT_CONFIG);
