@@ -119,6 +119,58 @@ function piRow(tool: Tool, args: unknown, toolCallId: string) {
 	return { component, screen, tick };
 }
 
+/** A settled report, expanded or collapsed, on its own: no call header. */
+function report(tool: Tool, result: unknown, expanded: boolean): string[] {
+	const context = { state: {}, isPartial: false, expanded, invalidate: () => {} };
+	return tool.renderResult(result, { expanded }, theme, context).render(120).map(plain).map((line) => line.trimEnd());
+}
+
+test("the expanded chain and parallel reports: header, rows, a gap, a section per child, the total", async () => {
+	const tool = await loadTool();
+	const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.001 } };
+	const ok = child("explorer", "Map it", "completed", 60_000);
+	ok.step = 1;
+	applyEvent(ok, { type: "message_end", message: { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "read", arguments: { path: "src/a.ts" } }], usage } } as never);
+	applyEvent(ok, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "It is in src/a.ts." }], usage } } as never);
+	const bad = child("worker", "Ship it", "failed", 30_000);
+	bad.step = 2;
+	applyEvent(bad, { type: "message_end", message: { role: "assistant", content: [{ type: "toolCall", id: "t2", name: "edit", arguments: { path: "src/b.ts" } }], usage: { ...usage, input: 5 } } } as never);
+	bad.errorMessage = "exited with code 1"; // as runSingleAgent sets it once the stream is over
+	const after = (lines: string[], prefix: string): number => lines.findIndex((line) => line.startsWith(prefix));
+
+	const parallel = report(tool, { content: [], details: { mode: "parallel", results: [ok, bad], isError: true } }, true);
+	assert.match(parallel[0], /^◐ parallel 1\/2 tasks$/, "a failure among them: the half icon");
+	assert.match(parallel[1], /^━{8} ✓ explorer\s+Map it\s+done\s+/, "the rows under the header");
+	assert.match(parallel[2], /^━{8} ✗ worker\s+Ship it\s+exited with code 1/);
+	const first = after(parallel, "─── explorer ✓");
+	assert.equal(first, 4, "a blank line, then the first section");
+	assert.ok(parallel[first + 1].startsWith("Task: Map it"));
+	assert.equal(parallel[first + 2], "→ read src/a.ts", "the tool calls");
+	assert.equal(parallel[first + 3], "", "a gap before the report");
+	assert.equal(parallel[first + 4], "It is in src/a.ts.", "the output as markdown");
+	const usageLine = after(parallel, "2 turns ↑2 ↓2 $0.0020");
+	assert.ok(usageLine > first + 4, "the child's usage after its output");
+	const second = after(parallel, "─── worker ✗");
+	assert.equal(parallel[second - 1], "", "a gap before the next section");
+	assert.ok(second > usageLine);
+	assert.ok(parallel[second + 1].startsWith("Task: Ship it"));
+	assert.equal(parallel[second + 2], "Error: exited with code 1");
+	assert.equal(parallel[second + 3], "→ edit src/b.ts");
+	const total = after(parallel, "Total: 3 turns ↑7 ↓3 $0.0030");
+	assert.ok(total > second + 3 && parallel[total - 1] === "", "the total after a gap, last");
+	assert.ok(!parallel.some((line) => line.includes("Ctrl+O")), "no hint when expanded");
+
+	const chain = report(tool, { content: [], details: { mode: "chain", results: [ok, bad], isError: true } }, true);
+	assert.match(chain[0], /^✗ chain 1\/2 steps$/);
+	assert.match(chain[1], /^━{8} ✓ explorer\s+Map it\s+done\s+/);
+	const step1 = after(chain, "─── Step 1: explorer ✓");
+	assert.equal(step1, 4);
+	assert.ok(chain[step1 + 1].startsWith("Task: Map it"));
+	assert.equal(chain[step1 + 2], "→ read src/a.ts");
+	assert.ok(chain.includes("─── Step 2: worker ✗") && chain.includes("Error: exited with code 1"));
+	assert.ok(chain.includes("Total: 3 turns ↑7 ↓3 $0.0030") && !chain.includes("Ctrl+O"));
+});
+
 test("a wide glyph counts as two cells: a CJK or emoji title still fits the terminal", async () => {
 	const tool = await loadTool();
 	const { state, context, pass } = row();
