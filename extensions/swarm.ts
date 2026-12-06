@@ -3,9 +3,11 @@
  * delegation policy, so the model delegates reading to `explorer` and batches
  * independent questions into one `subagent` call instead of doing everything in
  * the main context. `/swarm <task>` turns it on, sends the task and turns it off
- * when the run settles — as Kimi Code's `/swarm` does. Unlike a gate, nothing is
- * forced: the policy is one prompt section, and a model may ignore it. The mode
- * is a custom entry, so `/reload` restores it; the footer shows it.
+ * when the run settles — as Kimi Code's `/swarm` does. The policy is one prompt
+ * section, and a model may ignore it — so the reading is also gated: while the
+ * mode is on, the main agent's own `read` is sliced and budgeted, a file dump in
+ * bash is refused, and the explorer reads the rest. The mode is a custom entry,
+ * so `/reload` restores it; the footer shows it.
  *
  * Implementation is not delegated here: `worker`, `solver` and `reviewer` still need an
  * approved plan, and the policy says so, or the model spends calls on
@@ -13,6 +15,7 @@
  */
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 
 export const SWARM_COMMAND = "swarm";
@@ -25,10 +28,12 @@ export type SwarmMode = "off" | "on" | "task";
 
 export interface SwarmState {
 	mode: SwarmMode;
+	/** Lines the main agent read itself in this run, against READ_BUDGET. */
+	readLines: number;
 }
 
 export function createSwarmState(mode: SwarmMode = "off"): SwarmState {
-	return { mode };
+	return { mode, readLines: 0 };
 }
 
 export function isSwarmMode(value: unknown): value is SwarmMode {
@@ -88,10 +93,47 @@ export function modeLine(mode: SwarmMode): string {
 	return "swarm: off";
 }
 
+/** The read gate, while the mode is on: a `read` brings at most this many lines, and the run at most this many in all; the rest goes through the explorer. */
+export const READ_SLICE = 60;
+export const READ_BUDGET = 400;
+
+/** The result of the gate for one `read`: the limit it runs with, what it costs the run, and why it is blocked, if it is. */
+export interface ReadGate {
+	limit: number;
+	lines: number;
+	sliced: boolean;
+	block?: string;
+}
+
+/**
+ * A `read` against the run's budget: sliced to READ_SLICE, refused once it would pass READ_BUDGET —
+ * with the way out in the reason: a pointed explorer call, the lines it cites, or `/swarm off`.
+ */
+export function gateRead(readLines: number, input: { limit?: unknown }): ReadGate {
+	const asked = typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0 ? Math.floor(input.limit) : Infinity;
+	const limit = Math.min(asked, READ_SLICE);
+	const sliced = asked > READ_SLICE;
+	if (readLines + limit > READ_BUDGET) {
+		return {
+			limit,
+			lines: 0,
+			sliced,
+			block: `swarm: your own reads are budgeted — ${readLines} of ${READ_BUDGET} lines this run, and this one asks for ${limit} more. Ask the explorer instead: subagent({ agent: "explorer", task: "Answer each question from the code, with path:line evidence.\n1. …" }); read only the lines it cites, or /swarm off to read freely.`,
+		};
+	}
+	return { limit, lines: limit, sliced };
+}
+
+/** A shell command that dumps a file — `cat f`, `head -n 20 f`, `tail f`, `sed -n 1,50p f` — not a pipe through head or a heredoc. */
+export function isFileDump(command: string): boolean {
+	return /\bcat\s+[^\s|<>]/.test(command) || /\bsed\s+-n\b/.test(command) || /\b(?:head|tail)\s+(?:-n\s+\d+\s+)?[^\s|-]/.test(command);
+}
+export const DUMP_REASON = "swarm: a file dump goes through `read` — sliced and budgeted — or through the explorer, not through cat/head/tail/sed.";
+
 /** The policy, as the model reads it under the `<delegation-policy>` tag. Counts and names it can check. */
 export const DELEGATION_POLICY = [
 	"Swarm mode is on: delegate before doing.",
-	"- Reading: facts from 3+ files you have not opened, or an unfamiliar area → one `explorer` call first; ask for compressed facts with path:line.",
+	"- Reading: facts from 3+ files you have not opened, or an unfamiliar area → one `explorer` call first; ask for compressed facts with path:line. Your own `read` is sliced to 60 lines and budgeted to 400 lines a run — when a report seems off, send the explorer a pointed follow-up, or read only the lines it cites.",
 	"- Independent questions: 2+ → ONE `subagent` call in `tasks` mode (up to 4 at once), never one after another.",
 	"- Keep here: a single-file change, a question one file answers, anything that needs this conversation's context.",
 	"- Implementation is not delegated in swarm mode: edit here, or go through the grilling flow (plan → approve → flow runs it). Do not call worker, solver or reviewer without a spec.",
@@ -128,6 +170,29 @@ export default function swarm(pi: ExtensionAPI): void {
 		if (!restored) restore(ctx);
 		if (state.mode !== "off") event.systemPromptOptions.sections[POLICY_TAG] = DELEGATION_POLICY;
 		else delete event.systemPromptOptions.sections[POLICY_TAG];
+	});
+
+	// The read gate: while the mode is on, the main agent's own reading is sliced and budgeted, and a
+	// file dump in bash is refused; the explorer reads the rest in its own context. grep, find, ls and
+	// git diff stay free. The budget restarts with every run.
+	const slicedReads = new Set<string>();
+	pi.on("agent_start", () => {
+		state.readLines = 0;
+	});
+	pi.on("tool_call", (event) => {
+		if (state.mode === "off" || event.type !== "tool_call") return undefined;
+		if (isToolCallEventType("bash", event) && isFileDump(event.input.command)) return { block: true, reason: DUMP_REASON };
+		if (!isToolCallEventType("read", event)) return undefined;
+		const gate = gateRead(state.readLines, event.input);
+		if (gate.block) return { block: true, reason: gate.block };
+		event.input.limit = gate.limit;
+		state.readLines += gate.lines;
+		if (gate.sliced) slicedReads.add(event.toolCallId);
+		return undefined;
+	});
+	pi.on("tool_result", (event) => {
+		if (event.type !== "tool_result" || !slicedReads.delete(event.toolCallId)) return undefined;
+		return { content: [...event.content, { type: "text", text: `swarm: sliced to ${READ_SLICE} lines — ${state.readLines}/${READ_BUDGET} lines read this run; the rest through the explorer.` }] };
 	});
 
 	// The task mode lasts one run. An aborted run leaves it on, as Kimi's does:

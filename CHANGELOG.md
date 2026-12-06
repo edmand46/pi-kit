@@ -17,6 +17,12 @@
 ### grilling, /execute, README
 - The Review and Fix-up steps, `/execute`, the README table and prose, the `subagent` tool description and swarm's policy name the reviewer
 
+### swarm
+- The read gate: while the mode is on, the main agent's own `read` brings at most 60 lines a call and 400 lines a run — a slice
+  is noted on the result; past the budget the read is refused with the way out, a pointed `explorer` call or the lines it cites — and
+  `cat`/`head`/`tail`/`sed -n` in bash are refused the same way. `grep`, `find`, `ls` and `git diff` stay free; `/swarm off` reads freely.
+  The policy said "delegate first" and a model could ignore it; the gate is the part it cannot
+
 ## [1.8.0] - 2026-12-06
 
 ### flow: a dispatcher that runs the plan

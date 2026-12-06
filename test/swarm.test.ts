@@ -6,13 +6,17 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { SessionEntry, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
 	DELEGATION_POLICY,
 	createSwarmState,
+	gateRead,
+	isFileDump,
 	modeLine,
 	nextMode,
 	parseSwarmArgs,
+	READ_BUDGET,
+	READ_SLICE,
 	restoreMode,
 	statusText,
 	SWARM_CUSTOM_TYPE,
@@ -182,6 +186,80 @@ test("integration: a reload restores the mode from the entry", async () => {
 		await mock.session.reload();
 		await mock.run("hello");
 		assert.doesNotMatch(systemText(server, 1), /Swarm mode is on/);
+	} finally {
+		mock.dispose();
+		await server.close();
+	}
+});
+
+/** The tools the gate acts on, as fakes that report the arguments they ran with. */
+function fakeTool(name: "read" | "bash"): ToolDefinition {
+	const properties = name === "read" ? { path: { type: "string" }, offset: { type: "number" }, limit: { type: "number" } } : { command: { type: "string" } };
+	return {
+		name,
+		label: name,
+		description: `fake ${name}`,
+		parameters: { type: "object", properties, required: [name === "read" ? "path" : "command"] },
+		execute: async (_id: string, params: Record<string, unknown>) => ({
+			content: [{ type: "text", text: name === "read" ? `read ${(params.limit as number | undefined) ?? "all"} lines of ${params.path}` : `ran: ${params.command}` }],
+			details: {},
+		}),
+	} as unknown as ToolDefinition;
+}
+
+/** Every tool result of the session, as `toolName: text`, in order. */
+function toolResults(mock: MockSession): string[] {
+	return mock.session.sessionManager
+		.getEntries()
+		.filter((e): e is Extract<SessionEntry, { type: "message" }> => e.type === "message" && e.message.role === "toolResult")
+		.map((e) => { const m = e.message as { toolName?: string; content?: Array<{ type: string; text?: string }> }; return `${m.toolName}: ${(m.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("")}`; });
+}
+
+test("the read gate: sliced to READ_SLICE, refused past READ_BUDGET; a file dump in bash is refused", () => {
+	assert.deepEqual(gateRead(0, {}), { limit: READ_SLICE, lines: READ_SLICE, sliced: true }, "no limit: the slice");
+	assert.deepEqual(gateRead(0, { limit: 20 }), { limit: 20, lines: 20, sliced: false }, "a short read runs as asked");
+	assert.equal(gateRead(0, { limit: 500 }).limit, READ_SLICE, "a long read is sliced");
+	const full = READ_BUDGET - READ_SLICE;
+	assert.equal(gateRead(full, {}).lines, READ_SLICE, "the last slice that fits");
+	const over = gateRead(full + 1, {});
+	assert.match(over.block ?? "", new RegExp(`${full + 1} of ${READ_BUDGET} lines this run`), "one line over: refused, with the count");
+	assert.match(over.block ?? "", /subagent\(\{ agent: "explorer"/);
+	assert.equal(gateRead(READ_BUDGET, { limit: 1 }).block !== undefined, true, "nothing left in the budget");
+
+	for (const command of ["cat README.md", "sed -n 1,50p src/a.ts", "head -n 20 foo.ts", "tail foo.log", "cd x && cat y.md"]) assert.ok(isFileDump(command), command);
+	for (const command of ["ls | head", "npm test 2>&1 | tail -5", "cat <<EOF", "cat > out.txt", "git diff --stat", "sed -i s/a/b/ x.ts"]) assert.ok(!isFileDump(command), command);
+});
+
+test("integration: while on, read is sliced and noted, a dump is refused, the budget runs out; off — read runs as asked", async () => {
+	const server = await startMockZai([
+			{ toolCalls: [{ name: "read", arguments: { path: "big.ts" }, id: "r1" }] },
+			{ toolCalls: [{ name: "read", arguments: { path: "small.ts", limit: 20 }, id: "r2" }] },
+			{ toolCalls: [{ name: "bash", arguments: { command: "cat README.md" }, id: "b1" }] },
+			{ text: "done" },
+	]);
+	const mock = await createMockSession({ server, tools: [fakeTool("read"), fakeTool("bash")], extensionPaths: [SWARM_EXTENSION] });
+	try {
+		await mock.run("/swarm on");
+		await mock.run("прочитай");
+		const results = toolResults(mock);
+		assert.match(results[0] ?? "", /^read: read 60 lines of big\.ts/, "the whole file asked, the slice read");
+		assert.match(results[0] ?? "", /swarm: sliced to 60 lines — 60\/400 lines read this run; the rest through the explorer\.$/m, "the note says what happened and where the rest goes");
+		assert.equal(results[1], "read: read 20 lines of small.ts", "a short read runs as asked, no note");
+		assert.match(results[2] ?? "", /^bash: swarm: a file dump goes through `read`/, "cat is refused with the way out");
+
+		// Off: the same read runs whole.
+		await mock.run("/swarm off");
+		server.setSteps([{ toolCalls: [{ name: "read", arguments: { path: "big.ts" }, id: "r3" }] }, { text: "done" }]);
+		await mock.run("прочитай");
+		assert.equal(toolResults(mock).at(-1), "read: read all lines of big.ts", "no gate while off");
+
+		// The budget: seven whole-file reads in one run — the seventh is refused with the count.
+		await mock.run("/swarm on");
+		const seven = Array.from({ length: 7 }, (_, i) => ({ name: "read", arguments: { path: `f${i}.ts` }, id: `s${i}` }));
+		server.setSteps([{ toolCalls: seven }, { text: "done" }]);
+		await mock.run("прочитай много");
+		const last = toolResults(mock).at(-1) ?? "";
+		assert.match(last, /^read: swarm: your own reads are budgeted — 360 of 400 lines this run, and this one asks for 60 more/, "six slices fit, the seventh is refused");
 	} finally {
 		mock.dispose();
 		await server.close();

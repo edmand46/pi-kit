@@ -311,10 +311,16 @@ a session entry, so `/reload` restores it, and the footer shows it.
 
 Why: the `subagent` tool's description says how to delegate, and nothing said when, so the model
 never did unless asked. The same shape as Kimi Code's `/swarm` — a session flag plus instructions —
-minus Kimi's `AgentSwarm` fan-out tool and its push out of manual permissions. Nothing is forced:
-the policy is one prompt section, and a model may ignore it. A toggle rewrites the system prompt
-once — one cache miss per toggle, none per turn while it is on. When the model over- or
-under-delegates, the text in `extensions/swarm.ts` is the thing to tune.
+minus Kimi's `AgentSwarm` fan-out tool and its push out of manual permissions. The policy is one
+prompt section, and a model may ignore it — so the reading is also **gated**: while the mode is on,
+the main agent's own `read` brings at most 60 lines a call and 400 lines a run, with a note on the
+result saying so; past the budget the read is refused with the way out — a pointed `explorer` call,
+or the lines it cites; `cat`/`head`/`tail`/`sed -n` in bash are refused the same way. `grep`,
+`find`, `ls` and `git diff` stay free. When a report seems off, the model sends the explorer a
+follow-up or reads the cited lines — the key bits itself, the volume in the child. A toggle rewrites
+the system prompt once — one cache miss per toggle, none per turn while it is on. When the model
+over- or under-delegates, the text in `extensions/swarm.ts` is the thing to tune; the numbers are
+`READ_SLICE` and `READ_BUDGET` there.
 
 ### `repair`
 
