@@ -974,6 +974,18 @@ function rowState(context: RowRenderContext): RowState {
  * then the report, with the rows kept as a summary. Called on every render of the row.
  */
 function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean, theme: Theme, context: RowRenderContext): Component {
+	// While the children work the view ticks once a second, so the running block moves and the times keep;
+	// any settled render stops it — the report, or the bare error text of an aborted call, which has no details.
+	const state = rowState(context);
+	if (context.isPartial) {
+		if (!state.timer) {
+			state.timer = setInterval(() => context.invalidate(), 1000);
+			state.timer.unref?.();
+		}
+	} else if (state.timer) {
+		clearInterval(state.timer);
+		state.timer = undefined;
+	}
 	const details = result.details as SubagentDetails | undefined;
 	if (!details || details.results.length === 0) {
 		const text = result.content[0];
@@ -1010,19 +1022,7 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 			theme.fg("muted", ` ${Math.round(share.fraction * 100)}% · ${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""} · ${elapsedText(share.elapsedMs)}`);
 		return [head, ...rowsOf(details.results, now).map((row) => rowLine(row, width))];
 	};
-	// While the children work the view ticks once a second, so the running block moves and the times keep.
-	const state = rowState(context);
-	if (context.isPartial) {
-		if (!state.timer) {
-			state.timer = setInterval(() => context.invalidate(), 1000);
-			state.timer.unref?.();
-		}
-		return { render: (width: number) => live(Date.now(), width), invalidate: () => {} };
-	}
-	if (state.timer) {
-		clearInterval(state.timer);
-		state.timer = undefined;
-	}
+	if (context.isPartial) return { render: (width: number) => live(Date.now(), width), invalidate: () => {} };
 	// Settled: the rows stay as a summary above each child's report.
 	const summaryRows: Component | null =
 		details.results.length > 1 ? { render: (width: number) => rowsOf(details.results, Date.now()).map((row) => rowLine(row, width)), invalidate: () => {} } : null;

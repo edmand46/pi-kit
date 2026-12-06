@@ -107,13 +107,19 @@ test("the row in pi's order: the header alone, the live view from the first part
 	}
 });
 
+/** pi's own row for the tool: what is on screen, and the live view's tick. */
+function piRow(tool: Tool, args: unknown, toolCallId: string) {
+	const component = new ToolExecutionComponent("subagent", toolCallId, args, {}, tool as never, { requestRender() {} } as never, process.cwd());
+	const screen = (): string[] => (component.render(120) as readonly string[]).map((line) => plain(line).trim()).filter(Boolean);
+	const tick = (component as unknown as { rendererState: { timer?: ReturnType<typeof setInterval> } }).rendererState;
+	return { component, screen, tick };
+}
+
 test("pi's ToolExecutionComponent: the live view from the first partial, the report right after the end — no Ctrl+O", async () => {
 	initTheme("dark");
 	const tool = await loadTool();
 	const args = { agent: "explorer", task: "What is 2+2?" };
-	const component = new ToolExecutionComponent("subagent", "call-1", args, {}, tool as never, { requestRender() {} } as never, process.cwd());
-	const screen = (): string[] => (component.render(120) as readonly string[]).map((line) => plain(line).trim()).filter(Boolean);
-	const tick = (component as unknown as { rendererState: { timer?: ReturnType<typeof setInterval> } }).rendererState;
+	const { component, screen, tick } = piRow(tool, args, "call-1");
 	try {
 		assert.deepEqual(screen(), ["subagent explorer [user]", "What is 2+2?"], "the header alone before any result");
 
@@ -133,6 +139,28 @@ test("pi's ToolExecutionComponent: the live view from the first partial, the rep
 		const atEnd = screen();
 		assert.ok(atEnd.includes("4"), `the report on the pass the call ends: ${atEnd.join(" | ")}`);
 		assert.ok(!atEnd.some((line) => line.includes("running")), "nothing left saying running");
+		assert.equal(tick.timer, undefined, "the tick stops");
+	} finally {
+		if (tick.timer) clearInterval(tick.timer);
+	}
+});
+
+test("pi's ToolExecutionComponent, a call aborted mid-run: the error text replaces the live view and the tick stops", async () => {
+	initTheme("dark");
+	const tool = await loadTool();
+	const args = { agent: "explorer", task: "What is 2+2?" };
+	const { component, screen, tick } = piRow(tool, args, "call-2");
+	try {
+		const running = child("explorer", "What is 2+2?", "running", 3_000);
+		running.lastCall = { name: "bash", summary: "bash echo hi", status: "running" };
+		component.updateResult({ content: [{ type: "text", text: "" }], details: { mode: "single", results: [running], isError: false }, isError: false }, true);
+		assert.ok(screen().some((line) => line.includes("bash echo hi")) && tick.timer, "the live view, ticking");
+
+		// Esc mid-run, as pi reports it to a pending tool: a bare error text, no details.
+		component.updateResult({ content: [{ type: "text", text: "Operation aborted" }], isError: true });
+		const aborted = screen();
+		assert.ok(aborted.includes("Operation aborted"), `the error text: ${aborted.join(" | ")}`);
+		assert.ok(!aborted.some((line) => line.includes("running") || line.includes("bash echo hi")), "nothing left of the live view");
 		assert.equal(tick.timer, undefined, "the tick stops");
 	} finally {
 		if (tick.timer) clearInterval(tick.timer);
