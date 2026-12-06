@@ -48,7 +48,7 @@ import { type Static, Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
 import { applyEvent, createRunningResult, emptyUsage, launchPiped, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
 import { taskRowOf } from "./task.ts";
-import { costText, elapsedText, overall, overallCells, type Row, rowsOf } from "./view.ts";
+import { BAR_WIDTH, costText, elapsedText, overall, overallCells, type Row, rowsOf } from "./view.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
@@ -629,13 +629,17 @@ async function executeDelegation(
 		const hasSingle = Boolean(params.agent && params.task);
 		const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle);
 
+		// A child still marked running or pending when the call ends was aborted along with it.
 		const makeDetails =
 			(mode: "single" | "parallel" | "chain", forceError = false) =>
-			(results: SingleResult[]): SubagentDetails => ({
-				mode,
-				results,
-				isError: forceError || results.some(isFailedResult),
-			});
+			(results: SingleResult[]): SubagentDetails => {
+				const settled = results.map((result) =>
+					result.status === "running" || result.status === "pending"
+						? { ...result, status: "aborted" as const, errorMessage: result.errorMessage ?? "Subagent was aborted", endedAt: result.endedAt ?? Date.now() }
+						: result,
+				);
+				return { mode, results: settled, isError: forceError || settled.some(isFailedResult) };
+			};
 
 		if (modeCount !== 1) {
 			const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
@@ -974,16 +978,15 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 
 	// A bar per child: full once settled, a block running along it while it works, empty while it waits.
 	type ThemeColor = Parameters<typeof theme.fg>[0];
-	// The bar as a track: filled cells in the row's color, empty ones as dim blocks (light shade glyphs
-	// all but vanish in some fonts).
+	// The bar as a thin rule: filled cells in the row's color, empty ones as a dim track.
 	const barText = (cells: string, color: string): string =>
-		cells.match(/[#>]+|\.+/g)?.map((run) => (run[0] === "." ? theme.fg("dim", "█".repeat(run.length)) : theme.fg(color as ThemeColor, "█".repeat(run.length)))).join("") ?? "";
+		cells.match(/[#>]+|\.+/g)?.map((run) => (run[0] === "." ? theme.fg("dim", "─".repeat(run.length)) : theme.fg(color as ThemeColor, "━".repeat(run.length)))).join("") ?? "";
 	/** `text` in exactly `width` cells: cut with an ellipsis, or padded. */
 	const fit = (text: string, width: number): string => (width <= 0 ? "" : text.length > width ? `${text.slice(0, width - 1)}…` : text.padEnd(width));
 	// bar · icon · agent (8) · title · activity · facts; the title and the activity share what is left.
 	const rowLine = (row: Row, width: number): string => {
 		const facts = `${elapsedText(row.elapsedMs)}${row.calls ? ` · ${row.calls} calls` : ""}${row.cost ? ` · ${costText(row.cost)}` : ""}`;
-		const room = width - 10 - 2 - 8 - 1 - facts.length - 4;
+		const room = width - BAR_WIDTH - 2 - 8 - 1 - facts.length - 4;
 		const titleWidth = Math.min(44, Math.max(12, Math.floor(room / 2)));
 		const activityWidth = Math.min(44, Math.max(0, room - titleWidth - 1));
 		const activity = activityWidth >= 8 ? `${theme.fg("dim", fit(row.activity, activityWidth))} ` : "";
@@ -994,12 +997,14 @@ function resultView(result: AgentToolResult<SubagentDetails>, expanded: boolean,
 	};
 	const live = (now: number, width: number): string[] => {
 		const share = overall(details.results, undefined, now);
+		// The overall bar sits in the header, so the view is a line and one row per child.
 		const head =
 			theme.fg("toolTitle", theme.bold("subagent ")) +
 			theme.fg("accent", details.mode) +
-			theme.fg("muted", ` · ${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""} · ${elapsedText(share.elapsedMs)}`);
-		const bar = barText(overallCells(share), share.failed ? "warning" : share.running ? "accent" : "success") + theme.fg("muted", ` ${Math.round(share.fraction * 100)}%`);
-		return [head, bar, ...rowsOf(details.results, now).map((row) => rowLine(row, width))];
+			" " +
+			barText(overallCells(share), share.failed ? "warning" : share.running ? "accent" : "success") +
+			theme.fg("muted", ` ${Math.round(share.fraction * 100)}% · ${share.done}/${share.total} done${share.running ? ` · ${share.running} running` : ""}${share.failed ? ` · ${share.failed} failed` : ""} · ${elapsedText(share.elapsedMs)}`);
+		return [head, ...rowsOf(details.results, now).map((row) => rowLine(row, width))];
 	};
 	// While the children work the view ticks once a second, so the running block moves and the times keep.
 	const state = rowState(context);

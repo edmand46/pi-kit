@@ -59,22 +59,21 @@ test("the row: the call header alone, then the live view with a bar per child, t
 		const live = tool.renderCall(args, theme, context) as { render(width: number): readonly string[] };
 		const lines = live.render(120).map(plain);
 		assert.equal(lines.filter((line) => line.includes("Part 1 — architecture")).length, 0, "the call header gives way to the live view");
-		assert.match(lines[0], /^subagent parallel · 1\/3 done · 1 running · /);
-		assert.match(lines[1], /^█{7}█{13} 33%$/, "a third of twenty cells");
-		assert.equal(lines.length, 2 + results.length, "a header, the overall bar, and a row per child");
-		assert.match(lines[2], /^█{10} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
-	const raw = live.render(120) as readonly string[];
-	assert.match(raw[1], /^\x1b\[\d+m█{7}\x1b\[0m\x1b\[\d+m█{13}\x1b\[0m(?:\x1b\[\d+m)? 33%/, "the share colored, the rest dim: a track");
-		assert.match(lines[3], /^█{10} ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
-		assert.match(lines[4], /^█{10} ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
+		assert.match(lines[0], /^subagent parallel ━{4}─{8} 33% · 1\/3 done · 1 running · /, "the overall bar sits in the header");
+		assert.equal(lines.length, 1 + results.length, "a header and a row per child");
+		assert.match(lines[1], /^━{8} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
+				const raw = live.render(120) as readonly string[];
+		assert.match(raw[0], / \x1b\[\d+m━{4}\x1b\[0m\x1b\[\d+m─{8}\x1b\[0m\x1b\[\d+m 33%/, "the share colored, the rest dim: a track");
+		assert.match(lines[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
+		assert.match(lines[3], /^─{8} ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
 		assert.ok(lines.every((line) => line.length <= 120), "no line wider than the terminal");
 		assert.ok(state.timer, "the view ticks while partial");
 
 		// A narrow terminal: the title and the activity give, the bar and the facts stay.
 		const narrow = (live.render(70) as readonly string[]).map(plain);
 		assert.ok(narrow.every((line) => line.length <= 70), `every line fits 70 (${narrow.map((line) => line.length).join(",")})`);
-		assert.match(narrow[3], /^█{10} ◐ solver\s+Task 2.*…\s*edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the bar and the facts stay");
-		assert.match(narrow[2], /^██████████ ✓ explorer\s+Task 1.*…\s*done\s+· \d+s$/, "so is a long title");
+		assert.match(narrow[2], /^─{2}━{3}─{3} ◐ solver\s+Task 2.*…\s*edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the bar and the facts stay");
+		assert.match(narrow[1], /^━{8} ✓ explorer\s+Task 1.*…\s*done\s+· \d+s$/, "so is a long title");
 
 		context.isPartial = false;
 		tool.renderResult(result, { expanded: false }, theme, context);

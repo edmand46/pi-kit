@@ -5,8 +5,8 @@
  */
 import type { SingleResult } from "./child.ts";
 
-export const BAR_WIDTH = 10;
-const OVERALL_WIDTH = 20;
+export const BAR_WIDTH = 8;
+const OVERALL_WIDTH = 12;
 const TITLE_WIDTH = 44;
 const ACTIVITY_WIDTH = 44;
 
@@ -21,6 +21,7 @@ export interface Overall {
 	failed: number;
 	/** Settled children as a share of all, 0..1. */
 	fraction: number;
+	/** From the first child's start to the last one's end (or now). */
 	elapsedMs: number;
 }
 
@@ -67,6 +68,10 @@ export function overall(results: SingleResult[], startedAt: number | undefined, 
 	const failed = results.filter(isFailed).length;
 	const running = results.filter((result) => result.status === "running").length;
 	const total = results.length;
+	const starts = results.map((result) => result.startedAt).filter((at): at is number => typeof at === "number");
+	const ends = results.map((result) => result.endedAt ?? now);
+	const from = startedAt ?? (starts.length ? Math.min(...starts) : now);
+	const to = ends.length ? Math.max(...ends) : now;
 	return {
 		total,
 		done,
@@ -74,7 +79,7 @@ export function overall(results: SingleResult[], startedAt: number | undefined, 
 		pending: results.filter((result) => result.status === "pending").length,
 		failed,
 		fraction: total ? (done + failed) / total : 0,
-		elapsedMs: startedAt ? now - startedAt : 0,
+		elapsedMs: Math.max(0, to - from),
 	};
 }
 
@@ -97,16 +102,10 @@ export function finalTextOf(result: SingleResult): string {
 
 export function rowOf(result: SingleResult, now: number): Row {
 	const failed = isFailed(result);
-	const finalText = result.status === "completed" ? finalTextOf(result) : "";
 	const color: RowColor = result.status === "completed" ? "success" : failed ? "error" : result.status === "running" ? "accent" : "dim";
 	const elapsedMs = (result.endedAt ?? now) - (result.startedAt ?? now);
-	const activity = result.status === "running"
-		? result.lastCall?.summary ?? "thinking…"
-		: result.status === "completed"
-			? finalText ? `done · ${finalText.split("\n")[0].slice(0, ACTIVITY_WIDTH)}` : "done"
-			: failed
-				? result.errorMessage ?? result.status
-				: "pending";
+	// What a child is doing now; how it ended, in a word — its report follows below.
+	const activity = result.status === "running" ? result.lastCall?.summary ?? "thinking…" : result.status === "completed" ? "done" : failed ? result.errorMessage ?? result.status : "pending";
 	return {
 		status: result.status,
 		failed,

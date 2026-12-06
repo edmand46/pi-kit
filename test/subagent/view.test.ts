@@ -18,13 +18,13 @@ function child(status: SingleResult["status"], ago: number, now: number): Single
 }
 
 test("barCells: full once settled, empty while pending, a block moving along it while running", () => {
-	assert.equal(barCells("completed", 5000), "##########");
-	assert.equal(barCells("failed", 5000), "##########");
-	assert.equal(barCells("pending", 5000), "..........");
-	assert.equal(barCells("running", 0), ">>>.......");
-	assert.equal(barCells("running", 2500), ".....>>>..");
-	assert.equal(barCells("running", 3500), ".......>>>");
-	assert.equal(barCells("running", 4000), ">>>.......", "wraps round");
+	assert.equal(barCells("completed", 5000), "########");
+	assert.equal(barCells("failed", 5000), "########");
+	assert.equal(barCells("pending", 5000), "........");
+	assert.equal(barCells("running", 0), ">>>.....");
+	assert.equal(barCells("running", 2500), ".....>>>");
+	assert.equal(barCells("running", 3500), ".>>>....");
+	assert.equal(barCells("running", 4000), "..>>>...", "wraps round");
 	assert.equal(barCells("running", 1500, 4), ".>>>", "a narrow bar fits its block");
 });
 
@@ -42,9 +42,10 @@ test("overall and overallCells count the settled share; a run without results is
 	const share = overall(results, undefined, now);
 	assert.deepEqual([share.total, share.done, share.running, share.pending, share.failed], [4, 1, 1, 1, 1]);
 	assert.equal(share.fraction, 0.5);
-	assert.equal(overallCells(share), "#".repeat(10) + ".".repeat(10));
+	assert.equal(overallCells(share), "#".repeat(6) + ".".repeat(6));
+	assert.equal(share.elapsedMs, 60_000, "from the first start to the last end, or now");
 	assert.equal(overall([], undefined, now).total, 0);
-	assert.equal(overallCells(overall([], undefined, now)), ".".repeat(20));
+	assert.equal(overallCells(overall([], undefined, now)), ".".repeat(12));
 });
 
 test("rowsOf: a running row shows its current call, a settled one its report or error, a pending one nothing", () => {
@@ -61,12 +62,12 @@ test("rowsOf: a running row shows its current call, a settled one its report or 
 	assert.equal(rows[0].activity, "edit src/b.ts");
 	assert.equal(rows[0].calls, 1);
 	assert.equal(rows[0].elapsedMs, 22_000);
-	assert.equal(rows[1].activity, "done · Done. The line reads well.");
+	assert.equal(rows[1].activity, "done", "how it ended, in a word; its report follows below");
 	assert.equal(rows[1].cost, 0.012);
 	assert.equal(rows[2].activity, "pending");
 	assert.equal(rows[3].activity, "exit 1");
 	assert.equal(rows[0].title, "Task 2 — Rewrite the status line", "a task's heading without its markup");
-	assert.equal(rowOf(running, now).cells.length, 10);
+	assert.equal(rowOf(running, now).cells.length, 8, "a short bar");
 });
 
 test("finalTextOf: the last assistant text that says something", () => {
