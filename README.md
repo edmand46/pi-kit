@@ -2,8 +2,8 @@
 
 My [pi](https://github.com/earendil-works/pi-coding-agent) setup as one package: tuning for Z.ai GLM
 models with a router between two GLMs — or two efforts of one — subagents that let a cheap model do
-the voluminous work from an approved plan, the bottom chrome, compact tool rows, idle compaction,
-scheduled prompts and the skills I work with.
+the voluminous work from an approved plan, a `/swarm` mode that has the model delegate before doing,
+the bottom chrome, compact tool rows, idle compaction, scheduled prompts and the skills I work with.
 
 | Bottom chrome | log-style rows |
 | --- | --- |
@@ -20,6 +20,7 @@ scheduled prompts and the skills I work with.
 | Extension | [`idle-compact`](#idle-compact) | Compacts the session when you leave it alone, while the prompt cache is still hot |
 | Extension | [`scheduler`](#scheduler) | Hands the agent a task later, or over and over |
 | Extension | [`plan-flow`](#plan-flow) | Keeps the grilling flow honest at its last step |
+| Extension | [`swarm`](#swarm) | `/swarm on|off` or `/swarm <task>`: a delegation policy in the system prompt while it is on — reading to `explorer`, independent questions in one call |
 | Extension | [`repair`](#repair) | Fixes the argument slips GLM makes regularly, before pi validates the call |
 | Extension | [`context-analyzer`](#context-analyzer) | `/context`: what fills the context window |
 | Prompt | [`/execute`](#execute) | Runs an approved plan as a pool of subagents |
@@ -276,6 +277,22 @@ written, then a text message and silence). When a run wrote a draft plan under `
 ended without the question, this continues the run once with a hidden instruction to ask it — a dim
 `plan-flow: …` line in the transcript, nothing else. An approved plan, a question already asked, or
 a second nudge in the same run is left alone.
+
+### `swarm`
+
+`/swarm on|off` — while it is on, every run's system prompt carries a delegation policy: reading
+that spans three or more files goes to one `explorer` call first, two or more independent questions
+go in one `subagent` call in `tasks` mode, and implementation is not delegated — `worker` and
+`solver` still need an approved plan. `/swarm <task>` turns it on, sends the task and turns it off
+when the run settles; a bare `/swarm` toggles; `/swarm on` during a task makes it stay. The mode is
+a session entry, so `/reload` restores it, and the footer shows it.
+
+Why: the `subagent` tool's description says how to delegate, and nothing said when, so the model
+never did unless asked. The same shape as Kimi Code's `/swarm` — a session flag plus instructions —
+minus Kimi's `AgentSwarm` fan-out tool and its push out of manual permissions. Nothing is forced:
+the policy is one prompt section, and a model may ignore it. A toggle rewrites the system prompt
+once — one cache miss per toggle, none per turn while it is on. When the model over- or
+under-delegates, the text in `extensions/swarm.ts` is the thing to tune.
 
 ### `repair`
 

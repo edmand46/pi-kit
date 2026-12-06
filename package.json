@@ -1,7 +1,7 @@
 {
   "name": "pi-kit",
-  "version": "1.6.0",
-  "description": "My pi setup as one package: zero-config GLM tuning for Z.ai models with a router between GLM-5.4 and GLM-5.3-flash, subagents that work from an approved plan, bottom chrome, idle compaction and skills.",
+  "version": "1.7.0",
+  "description": "My pi setup as one package: zero-config GLM tuning for Z.ai models with a router between GLM-5.4 and GLM-5.3-flash, subagents that work from an approved plan, a /swarm mode that delegates by default, bottom chrome, idle compaction and skills.",
   "type": "module",
   "keywords": [
     "pi-package",
@@ -23,6 +23,7 @@
       "./extensions/subagent/index.ts",
       "./extensions/repair.ts",
       "./extensions/plan-flow.ts",
+      "./extensions/swarm.ts",
       "./extensions/context-analyzer.ts",
       "./extensions/idle-compact.ts",
       "./extensions/scheduler.ts",

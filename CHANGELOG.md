@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.7.0] - 2026-12-06
+
+### `/swarm`: delegate before doing
+
+- **swarm.** `/swarm on|off` puts a delegation policy in every run's system prompt while it is on:
+  reading across three or more files goes to one `explorer` call first, two or more independent
+  questions go in one `subagent` call, and implementation stays here — `worker` and `solver` still
+  need an approved plan, and the policy says so, or the model spends calls on delegations the gate
+  rejects. `/swarm <task>` turns it on, sends the task and turns it off when the run settles; a
+  bare `/swarm` toggles; `/swarm on` during a task makes it stay. The mode is a session entry — a
+  dim `swarm: …` line in the transcript — so `/reload` restores it, and the footer shows it. A
+  toggle rewrites the system prompt once — one cache miss per toggle, none per turn while it is
+  on. The same shape as
+  Kimi Code's `/swarm`, minus its fan-out tool; nothing is forced, and the text is what you tune
+  when the model over- or under-delegates.
+
 ## [1.6.0] - 2026-12-06
 
 ### Herdr is gone; the progress bars stay in pi
