@@ -31,33 +31,53 @@ async function loadTool(): Promise<any> {
 	return tool;
 }
 
-test("renderResult: the live view has an overall bar and a bar per child; the settled view keeps the rows as a summary", async () => {
+test("the row: the call header alone, then the live view with a bar per child, then the report with the rows kept", async () => {
 	const tool = await loadTool();
-	const running = child("solver", "### Task 2 — Rewrite the status line\n\nBody.", "running", 22_000);
-	applyEvent(running, { type: "tool_execution_start", toolCallId: "c1", toolName: "edit", args: { path: "src/b.ts" } } as never);
-	const results = [child("explorer", "### Task 1 — Map the modules", "completed", 60_000), running, child("worker", "Task 3 — Ship it", "pending", 0)];
-	const result = { content: [{ type: "text" as const, text: "" }], details: { mode: "parallel" as const, results, isError: false } };
+	const args = { tasks: [{ agent: "explorer", task: "Part 1 — architecture and layering of the engine, a long task text" }, { agent: "explorer", task: "Part 2" }] };
 	const state: { timer?: ReturnType<typeof setInterval> } = {};
 	let invalidations = 0;
-	const context: { state: typeof state; isPartial: boolean; invalidate: () => void } = { state, isPartial: true, invalidate: () => void invalidations++ };
-
+	const context: { state: typeof state; isPartial: boolean; expanded: boolean; invalidate: () => void } = { state, isPartial: true, expanded: false, invalidate: () => void invalidations++ };
 	try {
-	const live = tool.renderResult(result, { expanded: false }, theme, context as never) as { render(width: number): readonly string[] };
-	const lines = live.render(120).map(plain);
-	assert.match(lines[0], /^subagent parallel · 1\/3 done · 1 running · /);
-	assert.match(lines[1], /^███████░░░░░░░░░░░░░ 33%$/, "a third of twenty cells");
-	assert.equal(lines.length, 2 + results.length, "a header, the overall bar, and a row per child");
-	assert.match(lines[2], /^██████████ ✓ explorer\s+Task 1 — Map the modules\s+done · \d+s$/);
-	assert.match(lines[3], /^░+███░+ ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts · \d+s · 1 calls$/);
-	assert.match(lines[4], /^░░░░░░░░░░ ○ worker\s+Task 3 — Ship it\s+pending · \d+s$/);
-	assert.ok(state.timer, "the view ticks while partial");
-	assert.equal(invalidations, 0, "nothing to invalidate yet");
+		// Before any result: the mode, the scope and the tasks, once.
+		const header = tool.renderCall(args, theme, context) as { render(width: number): readonly string[] };
+		const headerLines = header.render(120).map(plain);
+		assert.equal(headerLines.length, 3, "a title and the tasks, no more");
+		assert.match(headerLines[0], /^subagent parallel \(2 tasks\) \[user\]$/);
+		assert.equal(headerLines.filter((line) => line.includes("Part 1 — architecture")).length, 1);
 
-	context.isPartial = false;
-	const settled = tool.renderResult(result, { expanded: false }, theme, context as never) as { render(width: number): readonly string[] };
-	const settledLines = settled.render(120).map(plain);
-	assert.ok(settledLines.some((line) => line.includes("Task 1 — Map the modules") && line.includes("done")), "the rows stay as a summary");
-	assert.equal(state.timer, undefined, "the tick stops once settled");
+		const running = child("solver", "### Task 2 — Rewrite the status line\n\nBody.", "running", 22_000);
+		applyEvent(running, { type: "tool_execution_start", toolCallId: "c1", toolName: "edit", args: { path: "src/b.ts" } } as never);
+		const results = [child("explorer", "### Task 1 — Map the modules", "completed", 60_000), running, child("worker", "Task 3 — Ship it", "pending", 0)];
+		const result = { content: [{ type: "text" as const, text: "" }], details: { mode: "parallel" as const, results, isError: false } };
+
+		// The result render only stores; the call render draws, or the two would stack.
+		const stored = tool.renderResult(result, { expanded: false }, theme, context) as { render(width: number): readonly string[] };
+		assert.deepEqual(stored.render(120), [], "the result render adds no lines");
+		const live = tool.renderCall(args, theme, context) as { render(width: number): readonly string[] };
+		const lines = live.render(120).map(plain);
+		assert.equal(lines.filter((line) => line.includes("Part 1 — architecture")).length, 0, "the call header gives way to the live view");
+		assert.match(lines[0], /^subagent parallel · 1\/3 done · 1 running · /);
+		assert.match(lines[1], /^███████░░░░░░░░░░░░░ 33%$/, "a third of twenty cells");
+		assert.equal(lines.length, 2 + results.length, "a header, the overall bar, and a row per child");
+		assert.match(lines[2], /^██████████ ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
+		assert.match(lines[3], /^░+███░+ ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
+		assert.match(lines[4], /^░░░░░░░░░░ ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
+		assert.ok(lines.every((line) => line.length <= 120), "no line wider than the terminal");
+		assert.ok(state.timer, "the view ticks while partial");
+
+		// A narrow terminal: the title and the activity give, the bar and the facts stay.
+		const narrow = (live.render(70) as readonly string[]).map(plain);
+		assert.ok(narrow.every((line) => line.length <= 70), `every line fits 70 (${narrow.map((line) => line.length).join(",")})`);
+		assert.match(narrow[3], /^░+███░+ ◐ solver\s+Task 2.*…\s*edit src\/b\.ts\s+· \d+s · 1 calls$/, "the title is cut, the bar and the facts stay");
+		assert.match(narrow[2], /^██████████ ✓ explorer\s+Task 1.*…\s*done\s+· \d+s$/, "so is a long title");
+
+		context.isPartial = false;
+		tool.renderResult(result, { expanded: false }, theme, context);
+		const settled = tool.renderCall(args, theme, context) as { render(width: number): readonly string[] };
+		const settledLines = settled.render(120).map(plain);
+		assert.ok(settledLines.some((line) => line.includes("Task 1 — Map the modules") && line.includes("done")), "the rows stay as a summary");
+		assert.equal(state.timer, undefined, "the tick stops once settled");
+		assert.equal(invalidations, 0, "nothing to invalidate before the tick");
 	} finally {
 		if (state.timer) clearInterval(state.timer);
 	}
