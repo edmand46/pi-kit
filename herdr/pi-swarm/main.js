@@ -14,7 +14,7 @@ const ASSET = "mods/pi-swarm";
 /** The sidebar block this mod expands in place; see the layout's `swarm` block. */
 const BLOCK_ID = "swarm";
 const EXPANDED_PX = 360;
-const CHIP_PX = 84;
+const CHIP_PX = 132;
 // The three states' colors, as asked: blue queued, orange running, green done; red for failures.
 const BLUE = "#4f8cff";
 const ORANGE = "#ff9f43";
@@ -319,10 +319,12 @@ export default class PiSwarm extends View {
   }
 
   /**
-   * The sidebar widget: a spinner, the run's progress as one fill with its
-   * percentage, and under it three bare chips — queued (blue), running
-   * (orange), done (green). Titles, todos and the tools stay in the panel the
-   * widget grows into on a click.
+   * The sidebar widget, in the agents list's language: a section header
+   * ("Swarm", the spinner where the list has its clock), the run's progress as
+   * a thin bar with its percentage, the three states as colored labels with
+   * their counts ("Working 2" style), and the agents at work as rows shaped
+   * like the list's — name, model, time, ring. A click grows it into the
+   * panel.
    */
   renderStrip(c, now) {
     const run = this.run;
@@ -331,27 +333,49 @@ export default class PiSwarm extends View {
     const total = run ? run.children.length : 0;
     const settled = stats.done + stats.failed;
     const percent = total ? Math.round((100 * settled) / total) : 0;
-    // The bar's share of the row: the width left by the padding, the spinner, the gaps and the percentage.
-    const barW = Math.max(60, this.size.width - 20 - 22 - 20 - 44);
-    const ink = live || run ? c.foreground : c.dim;
-    const bar = h_flex().flex_1().min_w(0).h(6).rounded(3).bg(c.raised).overflow_hidden()
-      .when(settled > 0, (el) => el.child(div().h(6).flex_none().bg(live ? c.accent : GREEN).w(Math.round((barW * settled) / total))));
-    const chip = (color, count) => h_flex().flex_1().min_w(0).h(24).gap(7).justify_center().items_center().rounded(12).bg(c.raised)
-      .child(div().flex_none().w(10).h(10).rounded(10).bg(count > 0 ? color : c.border))
-      .child(div().flex_none().text_size(12).font_weight(600).text_color(count > 0 ? c.foreground : c.dim).whitespace_nowrap().child(String(count)));
-    return v_flex().id("strip").size_full().p(10).gap(8).cursor_pointer()
+    const barW = Math.max(60, this.size.width - 20 - 40);
+    const header = h_flex().px(10).gap(8).items_center()
+      .child(div().flex_1().text_size(13).text_color(c.muted).child("Swarm"))
+      .child(this.spinner(14, live, c));
+    const progress = h_flex().px(10).gap(8).items_center()
+      .child(h_flex().flex_1().h(4).rounded(2).bg(c.raised).overflow_hidden()
+        .when(settled > 0, (el) => el.child(div().h(4).flex_none().bg(live ? c.accent : GREEN).w(Math.round((barW * settled) / total)))))
+      .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(run ? `${percent}%` : "–"));
+    const label = (color, word, count) => h_flex().gap(4).items_center()
+      .child(div().text_size(12).font_weight(600).text_color(count > 0 ? color : c.dim).whitespace_nowrap().child(word))
+      .child(div().text_size(12).text_color(c.dim).whitespace_nowrap().child(String(count)));
+    const labels = h_flex().px(10).gap(12)
+      .child(label(BLUE, "Queued", stats.pending))
+      .child(label(ORANGE, "Running", stats.working))
+      .child(label(GREEN, "Done", stats.done));
+    // The rows: the agents at work first; none at work, the latest of the last run.
+    const children = run?.children ?? [];
+    const running = children.filter((child) => child.status === "running");
+    const shown = (running.length ? running : children.slice(-2)).slice(0, 2);
+    const titleOf = (child) => run?.plan?.tasks.find((task) => task.n === child.taskRow)?.title ?? child.task.split("\n")[0].replace(/^#+\s*/, "");
+    // The agent's tile, where the agents list shows the program's icon.
+    const tile = (child) => div().flex_none().w(16).h(16).rounded(4).bg(c.selected).flex().items_center().justify_center()
+      .text_size(9).font_weight(700).text_color(c.muted).child((child.agent ?? "?").slice(0, 1).toUpperCase());
+    const row = (child) => h_flex().mx(6).h(28).px(8).gap(7).items_center().rounded(10).bg(c.raised)
+      .child(tile(child))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_weight(600).text_color(c.foreground).whitespace_nowrap().child(titleOf(child)))
+      .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(child.model ? String(child.model).split("/").pop() : ""))
+      .child(div().flex_none().text_size(11).text_color(c.dim).whitespace_nowrap().child(child.startedAt ? elapsed((child.endedAt ?? now) - child.startedAt, now) : "…"))
+      .when(child.status === "running", (el) => el.child(this.spinner(12, true, c)))
+      .when(child.status === "completed", (el) => el.child(div().flex_none().text_size(11).text_color(GREEN).child("✓")))
+      .when(child.status === "failed" || child.status === "aborted", (el) => el.child(div().flex_none().text_size(11).text_color(RED).child("✗")));
+    const rows = shown.length
+      ? v_flex().pt(2).gap(2).children(shown.map(row))
+      : h_flex().px(10).h(28).items_center().child(div().text_size(11).text_color(c.dim).child("No subagent run yet"));
+    return v_flex().id("strip").size_full().gap(2).cursor_pointer()
       .hover((s) => s.bg(c.hover))
       .on_click(() => this.toggleSize())
       // The widget is its own root: it must hear the block grow, or it would never become the panel.
       .on_size_change((size, cx) => this.noteSize(size, cx))
-      .child(h_flex().gap(10).items_center()
-        .child(this.spinner(22, live, c))
-        .child(bar)
-        .child(div().flex_none().text_size(13).font_weight(600).text_color(ink).whitespace_nowrap().child(run ? `${percent}%` : "–")))
-      .child(h_flex().gap(5)
-        .child(chip(BLUE, stats.pending))
-        .child(chip(ORANGE, stats.working))
-        .child(chip(GREEN, stats.done)));
+      .child(header)
+      .child(progress)
+      .child(labels)
+      .child(div().flex_1().min_h(0).child(rows));
   }
 
   render(cx) {

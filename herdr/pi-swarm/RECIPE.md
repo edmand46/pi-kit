@@ -23,13 +23,16 @@ terminal.
 
 ## The widget
 
-In the left sidebar, as an 84 px block under the agents list: a thin ring with a short arc turning
-round it while a run is live, a progress bar filled to the run's settled share with its percentage
-(`50%`), and under it three bare chips — a blue dot with the queued count, an orange dot with the
-running count, a green dot with the done count; dots grey out at zero. A click grows the block in
-place to 360 px — the panel, with the graph stacked one card per row — and `▾` collapses it again;
-`↗` opens the graph in a tab. Set it up with a block
-`{ "id": "swarm", "type": "block", "size": { "px": 84 }, "content": { "mod": "pi-swarm" } }` at
+In the left sidebar, as a 132 px block under the agents list, drawn in that list's language: a
+"Swarm" header (muted, 13 px) with a thin ring spinning at the right where the list has its clock; a
+4 px progress bar filled to the run's settled share, `50%` in dim at its right; one line of colored
+labels with counts — `Queued` blue, `Running` orange, `Done` green, dim at zero — like the list's
+`Working 1`; and up to two rows shaped like agent rows: the agent's initial on a 16 px tile, the
+task's name in semibold, its model and time in dim, a ring while it runs, `✓` or `✗` once it has
+settled. With nothing at work the rows show the latest of the last run; with no run, one dim line.
+A click grows the block in place to 360 px — the panel, with the graph stacked one card per row —
+and `▾` collapses it again; `↗` opens the graph in a tab. Set it up with a block
+`{ "id": "swarm", "type": "block", "size": { "px": 132 }, "content": { "mod": "pi-swarm" } }` at
 the end of the sidebar's lists column. As a floating block the same mod is only a chip (a drawer on
 hover).
 
