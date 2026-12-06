@@ -20,6 +20,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -43,12 +44,38 @@ import {
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentScope, type AgentSource, discoverAgents } from "./agents.ts";
+import { applyEvent, createRunningResult, emptyUsage, launchHerdr, launchPiped, type HerdrLaunch, type OnChildUpdate, type ProcessOutcome, type SingleResult, type UsageStats } from "./child.ts";
+import { herdrMode, parsePlan, taskRowOf } from "./herdr.ts";
+import { type ChildState, newRunId, pruneRunStates, type RunState, RunWriter, type TodoItem } from "./state-file.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
 const TRUNCATION_NOTICE_RESERVE = 256;
+/** The live digest printed on a Herdr child's terminal; see `preview.mjs`. */
+const PREVIEW_PATH = fileURLToPath(new URL("./preview.mjs", import.meta.url));
+
+/** Environment the child needs from its parent and the Herdr core does not give it. */
+function forwardedEnv(): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const key of ["PI_CODING_AGENT_DIR", "PIKIT_PI"]) {
+		const value = process.env[key];
+		if (value) env[key] = value;
+	}
+	return env;
+}
+
+/** The todo tool's list, in the state file's shape. */
+function todosOf(details: unknown): TodoItem[] | undefined {
+	const todos = (details as { todos?: unknown } | undefined)?.todos;
+	if (!Array.isArray(todos)) return undefined;
+	return (todos as Array<Record<string, unknown>>).map((todo) => ({
+		id: todo.id == null ? undefined : String(todo.id),
+		text: String(todo.text ?? todo.content ?? todo.title ?? ""),
+		status: String(todo.status ?? (todo.done ? "completed" : "pending")),
+	}));
+}
 
 function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
@@ -148,33 +175,10 @@ function formatToolCall(
 	}
 }
 
-interface UsageStats {
-	input: number;
-	output: number;
-	cacheRead: number;
-	cacheWrite: number;
-	cost: number;
-	contextTokens: number;
-	turns: number;
-}
+/** One child's outcome and live progress, as the renderer and the state file read it. */
+export type { SingleResult } from "./child.ts";
 
-type ChildStatus = "pending" | "running" | "completed" | "failed" | "aborted";
-
-interface SingleResult {
-	agent: string;
-	agentSource: AgentSource | "unknown";
-	task: string;
-	status: ChildStatus;
-	exitCode: number | null;
-	messages: Message[];
-	stderr: string;
-	usage: UsageStats;
-	model?: string;
-	stopReason?: string;
-	errorMessage?: string;
-	terminationSignal?: NodeJS.Signals;
-	step?: number;
-}
+type ChildStatus = SingleResult["status"];
 
 interface SubagentDetails {
 	mode: "single" | "parallel" | "chain";
@@ -323,15 +327,37 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 
 type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
 
+/** The parent's latest todo list, for the run's state file; one process, one session. */
+let lastTodos: TodoItem[] | undefined;
+
+/** A result as the state file carries it: the live facts, not the messages. */
+export function toChildState(result: SingleResult): ChildState {
+	const { contextTokens: _contextTokens, ...usage } = result.usage;
+	void _contextTokens;
+	return {
+		index: result.step ?? 0,
+		agent: result.agent,
+		task: result.task,
+		taskRow: result.taskRow,
+		spec: result.spec,
+		status: result.status,
+		terminal: result.terminal,
+		model: result.model,
+		thinking: result.thinking,
+		startedAt: result.startedAt,
+		endedAt: result.endedAt,
+		calls: result.calls.filter((call) => call.status !== "running").length,
+		lastCall: result.lastCall,
+		lastText: result.lastText,
+		finalText: result.status === "completed" ? getFinalOutput(result.messages) : undefined,
+		error: result.errorMessage,
+		usage,
+	};
+}
+
 interface DispatchDefaults {
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
-}
-
-interface ProcessOutcome {
-	code: number | null;
-	signal: NodeJS.Signals | null;
-	spawnError?: Error;
 }
 
 interface ResolvedAgent {
@@ -438,21 +464,20 @@ function createUnstartedResult(
 	step: number | undefined,
 	status: "aborted" | "failed",
 	errorMessage?: string,
+	spec?: string,
 ): SingleResult {
-	return {
-		agent,
-		agentSource: "unknown",
-		task,
-		status,
-		exitCode: null,
-		messages: [],
-		stderr: "",
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-		errorMessage,
-		step,
-	};
+	const result = createRunningResult(agent, task, { step, spec, taskRow: taskRowOf(task) });
+	result.status = status;
+	result.errorMessage = errorMessage;
+	result.endedAt = Date.now();
+	return result;
 }
 
+/**
+ * One child: the agent resolved, the prompt file written, the task appended, then
+ * a launch — Herdr's when the parent runs in a Herdr terminal, else a piped `pi`.
+ * `onUpdate` hears every event of the stream; `onDone` the settled result.
+ */
 async function runSingleAgent(
 	dispatchDefaults: DispatchDefaults,
 	resolvedAgent: ResolvedAgent,
@@ -462,10 +487,10 @@ async function runSingleAgent(
 	signal: AbortSignal | undefined,
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
-	options: { spec?: string; onDone?: (result: SingleResult) => void } = {},
+	options: { spec?: string; onDone?: (result: SingleResult) => void; herdr?: HerdrLaunch } = {},
 ): Promise<SingleResult> {
 	if (signal?.aborted) {
-		return createUnstartedResult(agentName, task, step, "aborted", "Subagent was aborted before starting");
+		return createUnstartedResult(agentName, task, step, "aborted", "Subagent was aborted before starting", options.spec);
 	}
 
 	const effectiveCwd = resolvedAgent.cwd;
@@ -478,6 +503,7 @@ async function runSingleAgent(
 			step,
 			"failed",
 			`Unknown agent: "${agentName}". Available agents: ${available}.`,
+			options.spec,
 		);
 	}
 
@@ -486,23 +512,19 @@ async function runSingleAgent(
 
 	let tmpPromptDir: string | null = null;
 	let tmpPromptPath: string | null = null;
-	const currentResult: SingleResult = {
-		agent: agentName,
+	const currentResult = createRunningResult(agentName, task, {
 		agentSource: agent.source,
-		task,
-		status: "running",
-		exitCode: null,
-		messages: [],
-		stderr: "",
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
 		model,
+		thinking: agent.model ? agent.thinking : (agent.thinking ?? dispatchDefaults.thinkingLevel),
 		step,
-	};
+		spec: options.spec,
+		taskRow: taskRowOf(task),
+	});
 
-	const emitUpdate = () => {
+	const report: OnChildUpdate = (child) => {
 		onUpdate?.({
-			content: [{ type: "text", text: getFinalOutput(currentResult.messages) || "(running...)" }],
-			details: makeDetails([currentResult]),
+			content: [{ type: "text", text: getFinalOutput(child.messages) || child.lastCall?.summary || "(running...)" }],
+			details: makeDetails([child]),
 		});
 	};
 
@@ -517,117 +539,32 @@ async function runSingleAgent(
 		if (signal?.aborted) {
 			currentResult.status = "aborted";
 			currentResult.errorMessage = "Subagent was aborted before starting";
+			currentResult.endedAt = Date.now();
 			return currentResult;
 		}
 
 		args.push(options.spec ? `Spec: ${path.resolve(effectiveCwd, options.spec)}\n\nTask: ${task}` : `Task: ${task}`);
-		emitUpdate();
-		let wasAborted = false;
-		const outcome = await new Promise<ProcessOutcome>((resolve) => {
-			const invocation = getPiInvocation(args);
-			let settled = false;
-			let exited = false;
-			let closed = false;
-			let killTimer: ReturnType<typeof setTimeout> | undefined;
-			let buffer = "";
+		report(currentResult);
 
-			const processLine = (line: string) => {
-				if (!line.trim()) return;
-				let event: JsonAgentSessionEvent;
-				try {
-					event = JSON.parse(line) as JsonAgentSessionEvent;
-				} catch {
-					return;
-				}
-				if (event.type !== "message_end") return;
-				const eventMessage = event.message;
-				if (
-					eventMessage.role !== "user" &&
-					eventMessage.role !== "assistant" &&
-					eventMessage.role !== "toolResult"
-				) {
-					return;
-				}
-				const message = eventMessage as Message;
-				currentResult.messages.push(message);
-				if (message.role === "assistant") {
-					currentResult.usage.turns++;
-					currentResult.usage.input += message.usage.input;
-					currentResult.usage.output += message.usage.output;
-					currentResult.usage.cacheRead += message.usage.cacheRead;
-					currentResult.usage.cacheWrite += message.usage.cacheWrite;
-					currentResult.usage.cost += message.usage.cost.total;
-					currentResult.usage.contextTokens = message.usage.totalTokens;
-					if (!currentResult.model) currentResult.model = message.model;
-					currentResult.stopReason = message.stopReason;
-					currentResult.errorMessage = message.errorMessage;
-				}
-				emitUpdate();
-			};
-
-			let proc: ReturnType<typeof spawn>;
-			const finish = (result: ProcessOutcome) => {
-				if (settled) return;
-				settled = true;
-				closed = true;
-				if (killTimer) clearTimeout(killTimer);
-				if (signal) signal.removeEventListener("abort", abortProcess);
-				resolve(result);
-			};
-			const abortProcess = () => {
-				if (closed || exited || proc.exitCode !== null || proc.signalCode !== null) return;
-				if (!proc.kill("SIGTERM")) return;
-				wasAborted = true;
-				killTimer = setTimeout(() => {
-					if (!closed && !exited) proc.kill("SIGKILL");
-				}, 5000);
-			};
-
-			try {
-				proc = spawn(invocation.command, invocation.args, {
-					cwd: effectiveCwd,
-					shell: false,
-					stdio: ["ignore", "pipe", "pipe"],
-					env: { ...process.env, PIKIT_SUBAGENT: "1" },
-				});
-			} catch (error) {
-				finish({
-					code: null,
-					signal: null,
-					spawnError: error instanceof Error ? error : new Error(String(error)),
-				});
-				return;
+		const invocation = getPiInvocation(args);
+		let launch: { outcome: Promise<ProcessOutcome | undefined>; aborted: () => boolean };
+		if (options.herdr) {
+			launch = launchHerdr(currentResult, invocation, effectiveCwd, agentName, options.herdr, signal, report);
+			const herdrOutcome = await launch.outcome;
+			if (herdrOutcome === undefined) {
+				// hc could not start it: the child runs piped, as outside Herdr.
+				currentResult.terminal = null;
+				launch = launchPiped(currentResult, invocation, effectiveCwd, signal, report);
 			}
-
-			proc.stdout?.on("data", (data) => {
-				// Split only the new text, so a long line arriving in many chunks is not rescanned per chunk.
-				const lines = data.toString().split("\n");
-				lines[0] = buffer + lines[0];
-				buffer = lines.pop() || "";
-				for (const line of lines) processLine(line);
-			});
-			proc.stderr?.on("data", (data) => {
-				currentResult.stderr += data.toString();
-			});
-			proc.on("exit", () => {
-				exited = true;
-			});
-			proc.on("close", (code, terminationSignal) => {
-				if (buffer.trim()) processLine(buffer);
-				finish({ code, signal: terminationSignal });
-			});
-			proc.on("error", (error) => {
-				finish({ code: null, signal: null, spawnError: error });
-			});
-
-			if (signal) {
-				if (signal.aborted) abortProcess();
-				else signal.addEventListener("abort", abortProcess, { once: true });
-			}
-		});
+		} else {
+			launch = launchPiped(currentResult, invocation, effectiveCwd, signal, report);
+		}
+		const outcome = (await launch.outcome) ?? { code: null, signal: null };
+		const wasAborted = launch.aborted();
 
 		currentResult.exitCode = outcome.code;
 		currentResult.terminationSignal = outcome.signal ?? undefined;
+		currentResult.endedAt = Date.now();
 
 		if (wasAborted) {
 			currentResult.status = "aborted";
@@ -710,6 +647,7 @@ const SubagentParams = Type.Object({
 export default function (pi: ExtensionAPI) {
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
 	pi.on("tool_result", (event) => {
+		if (event.toolName === "todo") lastTodos = todosOf(event.details);
 		if (event.toolName !== "subagent") return;
 		const details = event.details as SubagentDetails | undefined;
 		if (details?.isError) return { isError: true };
@@ -726,7 +664,46 @@ export default function (pi: ExtensionAPI) {
 		].join(" "),
 		parameters: SubagentParams,
 
-		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, rawOnUpdate, ctx) {
+			// The run's state, for Herdr's board: written on every update, kept as the run's record.
+			const herdr = herdrMode();
+			const agentDir = getAgentDir();
+			pruneRunStates(agentDir);
+			const runId = newRunId();
+			const eventsDir = herdr ? await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-subagent-events-")) : undefined;
+			const specPath = params.spec ?? params.tasks?.find((task) => task.spec)?.spec ?? params.chain?.find((step) => step.spec)?.spec;
+			let plan: RunState["plan"];
+			if (specPath) {
+				try {
+					plan = parsePlan(fs.readFileSync(path.resolve(ctx.cwd, specPath), "utf8"), specPath);
+				} catch {
+					/* the spec gate reports a missing plan */
+				}
+			}
+			const mode = (params.chain?.length ?? 0) > 0 ? "chain" : (params.tasks?.length ?? 0) > 0 ? "parallel" : "single";
+			const writer = new RunWriter(agentDir, {
+				version: 1,
+				runId,
+				parentSession: ctx.sessionManager.getSessionId(),
+				parentTerminal: herdr?.parentTerminal ?? null,
+				mode,
+				cwd: ctx.cwd,
+				startedAt: Date.now(),
+				plan,
+				todos: lastTodos,
+				children: [],
+			});
+			const herdrLaunch: HerdrLaunch | undefined =
+				herdr && eventsDir ? { herdr, runId, index: 1, eventsDir, previewPath: PREVIEW_PATH, nodePath: process.execPath, env: forwardedEnv() } : undefined;
+			const onUpdate: typeof rawOnUpdate = (partial) => {
+				rawOnUpdate?.(partial);
+				writer.update((state) => {
+					const details = partial.details as SubagentDetails | undefined;
+					if (details) state.children = details.results.map((result, index) => ({ ...toChildState(result), index: index + 1 }));
+					state.todos = lastTodos;
+				});
+			};
+			try {
 			if (process.env.PIKIT_SUBAGENT) {
 				return {
 					content: [{ type: "text", text: "Subagents do not spawn subagents. Finish the task yourself and report what is missing in Notes." }],
@@ -861,7 +838,7 @@ export default function (pi: ExtensionAPI) {
 						signal,
 						chainUpdate,
 						makeDetails("chain"),
-						{ spec: step.spec, onDone: recordChild },
+						{ spec: step.spec, onDone: recordChild, herdr: herdrLaunch && { ...herdrLaunch, index: i + 1 } },
 					);
 					results.push(result);
 
@@ -908,16 +885,9 @@ export default function (pi: ExtensionAPI) {
 
 				// Initialize placeholder results
 				for (let i = 0; i < params.tasks.length; i++) {
-					allResults[i] = {
-						agent: params.tasks[i].agent,
-						agentSource: "unknown",
-						task: params.tasks[i].task,
-						status: "pending",
-						exitCode: null,
-						messages: [],
-						stderr: "",
-						usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-					};
+					allResults[i] = createRunningResult(params.tasks[i].agent, params.tasks[i].task, { spec: params.tasks[i].spec });
+					allResults[i].status = "pending";
+					allResults[i].startedAt = undefined;
 				}
 
 				const emitParallelUpdate = () => {
@@ -953,7 +923,7 @@ export default function (pi: ExtensionAPI) {
 							}
 						},
 						makeDetails("parallel"),
-						{ spec: t.spec, onDone: recordChild },
+						{ spec: t.spec, onDone: recordChild, herdr: herdrLaunch && { ...herdrLaunch, index: index + 1 } },
 					);
 					allResults[index] = result;
 					emitParallelUpdate();
@@ -990,7 +960,7 @@ export default function (pi: ExtensionAPI) {
 					signal,
 					onUpdate,
 					makeDetails("single"),
-					{ spec: params.spec, onDone: recordChild },
+					{ spec: params.spec, onDone: recordChild, herdr: herdrLaunch },
 				);
 				const isError = isFailedResult(result);
 				if (isError) {
@@ -1021,6 +991,10 @@ export default function (pi: ExtensionAPI) {
 				content: [{ type: "text", text: `Invalid parameters. Available agents: ${available}` }],
 				details: makeDetails("single", true)([]),
 			};
+			} finally {
+				writer.end();
+				if (eventsDir) fs.rmSync(eventsDir, { recursive: true, force: true });
+			}
 		},
 
 		renderCall(args, theme, _context) {
@@ -1110,8 +1084,8 @@ export default function (pi: ExtensionAPI) {
 
 				if (expanded) {
 					const container = new Container();
-					let header = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}`;
-					if (isRunning) header += ` ${theme.fg("warning", `[${r.status}]`)}`;
+					let header = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}${r.terminal ? theme.fg("dim", ` · ${r.terminal}`) : ""}`;
+					if (isRunning) header += ` ${theme.fg("warning", `[${r.status}]`)}${r.lastCall?.summary ? theme.fg("dim", ` ${r.lastCall.summary}`) : ""}`;
 					else if (isError) header += ` ${theme.fg("error", `[${r.stopReason ?? r.status}]`)}`;
 					container.addChild(new Text(header, 0, 0));
 					if (isError && r.errorMessage)
@@ -1150,8 +1124,8 @@ export default function (pi: ExtensionAPI) {
 					return container;
 				}
 
-				let text = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}`;
-				if (isRunning) text += ` ${theme.fg("warning", `[${r.status}]`)}`;
+				let text = `${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}${theme.fg("muted", ` (${r.agentSource})`)}${r.terminal ? theme.fg("dim", ` · ${r.terminal}`) : ""}`;
+				if (isRunning) text += ` ${theme.fg("warning", `[${r.status}]`)}${r.lastCall?.summary ? theme.fg("dim", ` ${r.lastCall.summary}`) : ""}`;
 				else if (isError) text += ` ${theme.fg("error", `[${r.stopReason ?? r.status}]`)}`;
 				if (isError && r.errorMessage) text += `\n${theme.fg("error", `Error: ${r.errorMessage}`)}`;
 				else if (displayItems.length === 0) text += `\n${theme.fg("muted", "(no output)")}`;
@@ -1364,7 +1338,7 @@ export default function (pi: ExtensionAPI) {
 						const failed = isFailedResult(r);
 						let summary = "(no output)";
 						if (r.status === "pending") summary = "(pending...)";
-						else if (r.status === "running") summary = "(running...)";
+						else if (r.status === "running") summary = r.lastCall?.summary ?? "(running...)";
 						else if (failed) summary = getFailureSummary(r);
 						text += `\n${theme.fg(failed ? "error" : "muted", summary)}`;
 					} else {

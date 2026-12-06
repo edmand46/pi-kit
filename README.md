@@ -14,7 +14,7 @@ scheduled prompts and the skills I work with.
 | | Name | What it does |
 | --- | --- | --- |
 | Extension | [`glm`](#glm) | Tuning for Z.ai GLM models: a router between two models or efforts, thinking guard, continue, microcompact, doom-loop reminder, zero-config setup |
-| Extension | [`subagent`](#subagent) | Delegates to an isolated headless `pi`: `explorer`, `worker` and `solver`, the last two only from an approved plan |
+| Extension | [`subagent`](#subagent) | Delegates to an isolated headless `pi`: `explorer`, `worker` and `solver`, the last two only from an approved plan; inside Herdr every child is a terminal of its own |
 | Extension | [`log-style`](#log-style) | One compact line per tool call, the diff under edits and writes, a codemode row |
 | Extension | [`bottom`](#bottom) | Bottom chrome: a dashboard, a framed editor and a status footer |
 | Extension | [`idle-compact`](#idle-compact) | Compacts the session when you leave it alone, while the prompt cache is still hot |
@@ -201,6 +201,15 @@ runs the child on the dispatching session's model.
   the agent's name as note), so the footer and `/session` count it.
 - **Modes.** `single` (agent + task), `parallel` (up to 4 at once) and `chain` come from the
   example; pi-kit's flow uses single and parallel only.
+- **Herdr.** Inside a Herdr terminal (`HC_TERMINAL_ID` in the environment, `hc` on the PATH) every
+  child runs as a core terminal — `hc run`, with the agent as its parent — so Herdr lists it as a
+  helper under the agent's tab, `terminal.peek` shows a live digest of its work (the task, each tool
+  call and its outcome, the text as it streams; `extensions/subagent/preview.mjs`) and `hc kill`
+  ends it. Outside Herdr, or when `hc` cannot start it, the child is spawned directly, as before.
+  Every run also writes its state to `~/.pi/agent/subagents/<run>.json` — the plan's rows and their
+  dependencies when the tasks implement one, each child's status, current call and usage — for
+  Herdr's `pi-swarm` mod and anything else that wants to draw it; files older than a day are pruned
+  at the next run.
 
 ### `log-style`
 
@@ -349,6 +358,7 @@ rebuilt from here. Copy the files over by hand — nothing restores them automat
 | `bottom.json` | Bottom chrome overrides; every default lives in the code | yes |
 | `web-search.json` | The `pi-web-access` config, with its keys | example only, keys `<redacted>` |
 | `auth.json`, `sessions/`, `models-store.json`, `memory/` | Credentials, chat history, the pi.dev catalog cache, long-term memory | no — they stay on the machine |
+| `subagents/*.json` | The live state of the latest subagent runs, for Herdr's `pi-swarm` mod | no — written by the kit |
 
 Custom providers or models, if I ever add any, would live in `models.json`; that file is not needed
 today.

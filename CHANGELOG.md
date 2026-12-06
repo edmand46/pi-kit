@@ -7,6 +7,13 @@
   apply on `/reload` or the next start. A file that already has some of them is left alone —
   `/glm apply` stays for that and for a re-apply — and `setup.persist: false` turns the write off.
   A headless `pi -p` never writes.
+- **subagent, Herdr.** Inside a Herdr terminal every child is a core terminal of its own (`hc run`,
+  its parent the agent), listed as a helper under the agent's tab; `terminal.peek` shows a live
+  digest of its work — the task, each tool call and its outcome, the text as it streams — and
+  `hc kill` ends it. Outside Herdr nothing changes. Every run writes its state to
+  `~/.pi/agent/subagents/<run>.json`: the plan's rows and dependencies when the tasks implement one,
+  each child's status, current call and usage, the parent's todo list — what the `pi-swarm` Herdr
+  mod draws.
 
 ## [1.4.0] - 2026-12-06
 
