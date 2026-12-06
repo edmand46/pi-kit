@@ -6,10 +6,10 @@ Execute the plan `${@:-the most recently modified .pikit/plans/*.md}` with the s
 
 In short:
 
-1. Read the plan. Its frontmatter must say `status: approved`; if it says `draft`, stop and say so — it is approved at the end of a grilling round, or by editing the frontmatter. Skip rows already marked `done` or `self`.
-2. Order the remaining rows by `Depends on`; run one at a time, several at once (one `subagent` call in `tasks` mode, at most 4) only when their `Files` are disjoint.
-3. Delegate each row with `subagent({ agent: <worker|solver>, spec: "<plan path>", task: <the row's "### Task N" section> })`.
-4. Review every result from the working tree — `git diff --stat`, the diff of the listed files, the row's acceptance check — not from the agent's summary. A `## Notes` with a spec problem means the agent stopped: fix the section, then send it again. At most one fix-up per row; after that do it yourself and mark the row `self`.
-5. Mark each row in the plan as it lands; set `status: done` when the last one does. Commit nothing.
+1. Read the plan. Its frontmatter must say `status: approved`; if it says `draft`, stop and say so — it is approved at the end of a grilling round, or by editing the frontmatter. If the plan is not active yet, `/flow <plan>` activates it.
+2. Call `plan_next({ plan })` — or `plan_next({})` for the active plan. It returns the next wave: rows whose dependencies are done and whose files do not overlap, at most 4, and the exact call to send.
+3. Send exactly what it returned: `subagent({ tasks: [{ agent, spec, task: "Task N" }, …] })`. A child sent `task: "Task N"` gets that section of the plan.
+4. Review every result from the working tree — `git diff --stat`, the diff of the listed files, the row's acceptance check — not from the agent's summary. A `## Notes` with a spec problem means the agent stopped: fix the section, then send it again. At most one fix-up per row; after that do it yourself and mark the row `self done`.
+5. Append ` done` to each row's `Agent` cell as it lands; the extension sets `status: done` when the last one does. Commit nothing.
 
-Finish with one message: what landed, what you did yourself, what is open, and the plan path.
+Repeat from step 2 until `plan_next` says nothing is ready. Finish with one message: what landed, what you did yourself, what is open, and the plan path.

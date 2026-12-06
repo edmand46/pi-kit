@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.8.0] - 2026-12-06
+
+### flow: a dispatcher that runs the plan
+- `extensions/flow.ts`: parses the Tasks table of a plan in `.pikit/plans`, computes the next wave of rows with disjoint Files (at most 4), and hands the model the exact `subagent` call
+- `plan_next({ plan })`: read-only — the counters, the wave, the call, the table's problems per row; the way back after a compaction
+- `/flow <plan>` activates a plan and starts the run; `/flow` — status; `/flow off` — deactivate; a plan written as `approved` in the session activates itself
+- A text-only turn with a wave ready is continued once per run by a hidden message
+- The last row marked — `status: done` is written by the extension; nothing else is
+
+### subagent
+- `task: "Task N"` with a plan `spec` expands into that row's `### Task N` section plus the plan's Context; a missing section is an error
+
+### grilling, /execute
+- "Execute a plan" and `/execute` are now: call `plan_next`, send exactly what it returned, review, mark
+
 ## [1.7.0] - 2026-12-06
 
 ### `/swarm`: delegate before doing

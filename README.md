@@ -20,10 +20,11 @@ the bottom chrome, compact tool rows, idle compaction, scheduled prompts and the
 | Extension | [`idle-compact`](#idle-compact) | Compacts the session when you leave it alone, while the prompt cache is still hot |
 | Extension | [`scheduler`](#scheduler) | Hands the agent a task later, or over and over |
 | Extension | [`plan-flow`](#plan-flow) | Keeps the grilling flow honest at its last step |
+| Extension | [`flow`](#flow) | Drives the execution of an approved plan: parses the table, hands the next wave and the exact `subagent` call, nudges a stalled run |
 | Extension | [`swarm`](#swarm) | `/swarm on|off` or `/swarm <task>`: a delegation policy in the system prompt while it is on — reading to `explorer`, independent questions in one call |
 | Extension | [`repair`](#repair) | Fixes the argument slips GLM makes regularly, before pi validates the call |
 | Extension | [`context-analyzer`](#context-analyzer) | `/context`: what fills the context window |
-| Prompt | [`/execute`](#execute) | Runs an approved plan as a pool of subagents |
+| Prompt | [`/execute`](#execute) | Runs an approved plan through `plan_next` and the subagent pool |
 | Skill | [`grilling`](#skills) | Interviews you in rounds until a plan has no assumptions left |
 | Skill | [`brainstorm`](#skills) | Divergent idea pool → ranked shortlist → depth on the ones you pick |
 | Skill | [`frontend-design`](#skills) | Aesthetic direction, typography, palette, layout and motion |
@@ -190,9 +191,10 @@ runs the child on the dispatching session's model.
 | `solver` | `router:main`, `high` | + edit, write | One task of an approved plan that needs judgment |
 
 - **Spec gate.** `worker` and `solver` run only with `spec` pointing at a plan file whose
-  frontmatter says `status: approved`; the task text is one task of that plan. `explorer` is never
-  gated. Plans live in `.pikit/plans/<name>.md` in the repo, written at the end of a `grilling`
-  round, and are meant to be committed.
+  frontmatter says `status: approved`; the task text is one task of that plan. A `task: "Task N"`
+  with a plan `spec` expands into that row's `### Task N` section plus the plan's Context, and a
+  missing section is an error. `explorer` is never gated. Plans live in `.pikit/plans/<name>.md`
+  in the repo, written at the end of a `grilling` round, and are meant to be committed.
 - **No nesting.** A child cannot spawn subagents: its tools are an allowlist, and the `subagent`
   tool refuses to run inside a child (`PIKIT_SUBAGENT=1` is set in the child's environment).
 - **Lean children.** `--no-session`, no MCP unless the agent's tools name an MCP tool, the agent's
@@ -278,6 +280,21 @@ ended without the question, this continues the run once with a hidden instructio
 `plan-flow: …` line in the transcript, nothing else. An approved plan, a question already asked, or
 a second nudge in the same run is left alone.
 
+### `flow`
+
+| Module | What it does |
+| --- | --- |
+| `extensions/flow.ts` | Parses the Tasks table of a plan in `.pikit/plans`, computes the next wave — rows whose `Depends on` are done and whose `Files` do not overlap, at most 4 — and hands the model the exact `subagent` call; while a plan is active, every run's system prompt says so and the footer counts the rows done |
+| `plan_next` | The read-only tool the model calls before each step: the row counters, the wave, the call, the table's problems per row; without `plan`, the active plan. The way back after a compaction — everything is recomputed from the file |
+| `/flow` | `/flow <plan>` activates a plan (a bare name is a file of `.pikit/plans`) and starts the run; `/flow` shows the status of the active plan; `/flow off` deactivates |
+| `flow.plan` | The session entry that carries the active plan across a reload — a dim `flow: <path>` or `flow: off` line in the transcript |
+| `flow.continue` | The hidden message that continues a text-only turn with a wave ready, once per run, with the wave's call; its transcript line is the dim `flow: wave Task 2, Task 3 ready — nudging` |
+
+A plan this session writes as `status: approved` activates itself — no `/flow` needed. The model
+marks each landed row ` done` in the plan's Agent column; when the last row lands, the extension
+writes `status: done` itself — and nothing else into the file. A child sent with `task: "Task N"`
+and a plan `spec` receives that row's `### Task N` section and the plan's Context.
+
 ### `swarm`
 
 `/swarm on|off` — while it is on, every run's system prompt carries a delegation policy: reading
@@ -325,7 +342,8 @@ question is *what* takes the room, not *how much*.
 
 Runs an approved plan as a pool of subagents: rows in dependency order, one at a time, several at
 once only when their files are disjoint, a review of the working tree after every task, at most one
-fix-up per row, progress marked in the plan, nothing committed.
+fix-up per row, progress marked in the plan, nothing committed. The ordering is `plan_next`'s: it
+computes the next wave and hands the exact `subagent` call to send.
 
 ## Skills
 

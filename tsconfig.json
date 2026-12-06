@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["extensions/glm", "extensions/subagent", "test"]
+  "include": ["extensions/glm", "extensions/subagent", "extensions/flow.ts", "test"]
 }

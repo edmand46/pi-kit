@@ -368,6 +368,49 @@ export function specGate(agent: Pick<AgentConfig, "name" | "requires">, spec: st
 	return check.ok ? undefined : check.error;
 }
 
+const TASK_REF = /^Task\s+(\d+)$/;
+
+/** The body of a section: from the end of its heading (`match` in `raw`) up to the next heading, trimmed. */
+function sectionBody(raw: string, match: RegExpExecArray, nextHeading: RegExp): string {
+	const rest = raw.slice(match.index + match[0].length);
+	const next = nextHeading.exec(rest);
+	return (next ? rest.slice(0, next.index) : rest).trim();
+}
+
+/** `undefined` when `task` is not a `Task N` reference; the expanded task text otherwise. Throws when the plan has no such section. */
+export function expandPlanTask(spec: string | undefined, task: string, cwd: string): string | undefined {
+	if (!spec) return undefined;
+	const ref = TASK_REF.exec(task.trim());
+	if (!ref) return undefined;
+	const abs = path.resolve(cwd, spec);
+	let plan: string;
+	try {
+		plan = fs.readFileSync(abs, "utf-8");
+	} catch {
+		throw new Error(`Spec not found: ${abs}`);
+	}
+	const n = Number.parseInt(ref[1], 10);
+	// The separators the grilling writes after the number: em dash, en dash, hyphen, colon (the hyphen last, or it reads as a range).
+	const heading = new RegExp(`^###[ \\t]+Task[ \\t]+${n}(?:[ \\t]*[—–:-][ \\t]*(.*))?[ \\t]*$`, "m").exec(plan);
+	if (!heading) throw new Error(`the plan ${abs} has no \`### Task ${n}\` section`);
+	const name = (heading[1] ?? "").trim() || "from the plan";
+	const text = [`Task ${n} — ${name}`, "", sectionBody(plan, heading, /^#{1,3}\s/m)];
+	const context = /^##\s+Context\b/im.exec(plan);
+	if (context) text.push("", "Context (from the plan):", sectionBody(plan, context, /^##\s/m));
+	return text.join("\n");
+}
+
+/** Why a `Task N` reference cannot be expanded from the plan at `spec`: `undefined` when it can, or is no reference. */
+function planTaskError(spec: string | undefined, task: string | undefined, cwd: string): string | undefined {
+	if (!task) return undefined;
+	try {
+		expandPlanTask(spec, task, cwd);
+		return undefined;
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error);
+	}
+}
+
 /** One usage record per child model, in the shape `pi.appendUsage` takes. */
 export function usageRecords(messages: Message[], note: string): UsageRecord[] {
 	const records = new Map<string, UsageRecord>();
@@ -489,7 +532,9 @@ async function runSingleAgent(
 			return currentResult;
 		}
 
-		args.push(options.spec ? `Spec: ${path.resolve(effectiveCwd, options.spec)}\n\nTask: ${task}` : `Task: ${task}`);
+		// A `Task N` reference to a plan's section arrives expanded; anything else is the task as given.
+		const taskText = expandPlanTask(options.spec, task, effectiveCwd) ?? task;
+		args.push(options.spec ? `Spec: ${path.resolve(effectiveCwd, options.spec)}\n\nTask: ${taskText}` : `Task: ${taskText}`);
 		report(currentResult);
 
 		const invocation = getPiInvocation(args);
@@ -650,16 +695,17 @@ async function executeDelegation(
 		);
 		const resolvedSingle = params.agent ? resolveAgent(ctx.cwd, agentScope, params.agent, params.cwd) : undefined;
 
-		// Agents that implement a plan run only against an approved spec; unknown agents are reported by runSingleAgent.
-		const gated: Array<[ResolvedAgent, string | undefined]> = hasChain
-			? resolvedChain.map((resolved, i) => [resolved, params.chain?.[i]?.spec])
+		// Agents that implement a plan run only against an approved spec; a `Task N` reference must name a section of it.
+		// Both fail the whole call before any child is spawned; unknown agents are reported by runSingleAgent.
+		const gated: Array<[ResolvedAgent, string | undefined, string | undefined]> = hasChain
+			? resolvedChain.map((resolved, i) => [resolved, params.chain?.[i]?.spec, params.chain?.[i]?.task])
 			: hasTasks
-				? resolvedTasks.map((resolved, i) => [resolved, params.tasks?.[i]?.spec])
+				? resolvedTasks.map((resolved, i) => [resolved, params.tasks?.[i]?.spec, params.tasks?.[i]?.task])
 				: resolvedSingle
-					? [[resolvedSingle, params.spec]]
+					? [[resolvedSingle, params.spec, params.task]]
 					: [];
-		for (const [resolved, spec] of gated) {
-			const error = resolved.agent ? specGate(resolved.agent, spec, resolved.cwd) : undefined;
+		for (const [resolved, spec, task] of gated) {
+			const error = resolved.agent ? specGate(resolved.agent, spec, resolved.cwd) ?? planTaskError(spec, task, resolved.cwd) : undefined;
 			if (error) {
 				return { content: [{ type: "text", text: error }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single", true)([]) };
 			}

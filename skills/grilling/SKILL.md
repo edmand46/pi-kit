@@ -126,27 +126,37 @@ approved, so there is no way to run the pool by accident.
 ## Execute a plan (the pool)
 
 When the plan is approved with `mode: agents`, execute it now — no further
-prompt from the user. Later, `/execute <plan>` does the same for an approved
-plan.
+prompt from the user. Later, `/execute <plan>` or `/flow <plan>` does the same
+for an approved plan. The `flow` extension drives the run; you do not order the
+rows yourself.
 
-1. **Order** by `Depends on`. Run one task at a time. Run several at once
-   (one `subagent` call in `tasks` mode, at most 4) only when their `Files`
-   columns are disjoint — two agents never edit the same file.
-2. **Delegate** each task with `subagent({ agent, spec: "<plan path>", task: <the task's section> })`.
-   The agent gets the plan and its section and nothing else; its final message
-   comes back as the result.
+1. **Ask the dispatcher.** Call `plan_next({ plan: "<plan path>" })` — or
+   `plan_next({})` once the plan is active (flow activates a plan itself when
+   a session writes it as `approved`; `/flow <plan>` does it by hand). It
+   returns the row counters, the next wave (rows whose `Depends on` are done
+   and whose `Files` do not overlap, at most 4), the problems of the table per
+   row, and the exact `subagent` call to send.
+2. **Send exactly that call** — `subagent({ tasks: [{ agent, spec, task: "Task N" }, …] })`
+   — and nothing else in that turn. A child sent `task: "Task N"` receives that
+   row's `### Task N` section and the plan's Context.
 3. **Review** after every task, from the working tree, not from the agent's
    word: `git diff --stat`, read the diff of the listed files, run the plan's
    acceptance check. A task that returns `## Notes` with a spec problem is a
    task that stopped — fix the spec section before sending it again.
 4. **Fix up** at most once per task: send the same agent the specific correction
-   (same `spec`, task = what is wrong and what the section requires). If it is
-   still wrong after that, do the task yourself and mark the row `self` — do not
-   spin.
-5. **Record** progress in the plan: mark each row `done` (or `self`) in the
-   `Agent` column as it lands, so an interrupted run can be resumed with
-   `/execute`. When the last row lands, set `status: done`.
+   (same `spec`, task = what is wrong and what the section requires — never
+   `Task N`, which expands to the section again). If it is still wrong after
+   that, do the task yourself and mark the row `self done` — do not spin.
+5. **Record** progress in the plan: append ` done` to the row's `Agent` cell as
+   it lands (`worker done`, `solver done`; `self done` for a row you did
+   yourself), so an interrupted run can be resumed. `self` alone is an agent
+   name — a row for you to do in this session. When the last row lands, the
+   extension sets `status: done` itself; write nothing else into the file.
 6. **Commit nothing.** The changes stay in the working tree for the user.
+
+A text-only turn with a wave ready is continued once per run by a hidden
+message from flow. `plan_next` is also the way back after a compaction — it
+recomputes everything from the file.
 
 When the pool is done, report in one message: what landed, what you did
 yourself, what is still open — and the plan path.
