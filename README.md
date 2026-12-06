@@ -508,13 +508,16 @@ pane. It reads `~/.pi/agent/subagents/*.json` and nothing else.
 npm run herdr:install   # copies the mod into ~/.config/herdr-app/mods and checks it
 ```
 
-The same mod has a second shape: a 32 px strip in the left sidebar — `swarm · 2 working · 2/4 ·
-1m 23s` while a run is live, a dim `swarm · idle` otherwise. A click grows the strip in place into
-the panel (`layout.resize`), a second click collapses it; `open ↗` moves the graph into a tab of
-its own. That is how it is set up here — a block at the end of the sidebar's lists column:
+![the sidebar widget](herdr/pi-swarm/preview.png)
+
+The same mod has a second shape: a widget in the left sidebar — a thin spinner, the run's progress
+as one fill with its percentage, and three bare chips under it: blue for queued, orange for running,
+green for done. A click grows the widget in place into the panel (`layout.resize`), `▾` collapses it
+again, `open ↗` moves the graph into a tab of its own. That is how it is set up here — a block at
+the end of the sidebar's lists column:
 
 ```json
-{ "id": "swarm", "type": "block", "size": { "px": 32 }, "content": { "mod": "pi-swarm" } }
+{ "id": "swarm", "type": "block", "size": { "px": 84 }, "content": { "mod": "pi-swarm" } }
 ```
 
 Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel on the right

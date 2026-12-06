@@ -21,14 +21,17 @@ terminal.
 - **Layout.** Wide panels read left to right (depth becomes a column); a sidebar reads top to bottom
   and narrows the cards so a level fits. A panel under 220 px wide shows the list instead.
 
-## The strip
+## The widget
 
-In the left sidebar, as a 32 px block under the agents list, the mod is one line: `◐ swarm · 2
-working · 2/4 · 1m 23s` while a run is live, a dim `swarm · idle` otherwise. A click grows the
-block in place to 320 px — the panel, with the graph stacked one card per row — and `▾` collapses it
-again; `↗` opens the graph in a tab. Set it up with a block `{ "id": "swarm", "type": "block",
-"size": { "px": 32 }, "content": { "mod": "pi-swarm" } }` at the end of the sidebar's lists column.
-As a floating block the same mod is only a chip (a drawer on hover).
+In the left sidebar, as an 84 px block under the agents list: a thin ring with a short arc turning
+round it while a run is live, a progress bar filled to the run's settled share with its percentage
+(`50%`), and under it three bare chips — a blue dot with the queued count, an orange dot with the
+running count, a green dot with the done count; dots grey out at zero. A click grows the block in
+place to 360 px — the panel, with the graph stacked one card per row — and `▾` collapses it again;
+`↗` opens the graph in a tab. Set it up with a block
+`{ "id": "swarm", "type": "block", "size": { "px": 84 }, "content": { "mod": "pi-swarm" } }` at
+the end of the sidebar's lists column. As a floating block the same mod is only a chip (a drawer on
+hover).
 
 ## How it behaves
 

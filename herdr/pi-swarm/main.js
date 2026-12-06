@@ -13,8 +13,13 @@ import { PAD, activityOf, edgeCurve, elapsed, factsOf, graphOf, isLive, layout, 
 const ASSET = "mods/pi-swarm";
 /** The sidebar block this mod expands in place; see the layout's `swarm` block. */
 const BLOCK_ID = "swarm";
-const EXPANDED_PX = 320;
-const CHIP_PX = 32;
+const EXPANDED_PX = 360;
+const CHIP_PX = 84;
+// The three states' colors, as asked: blue queued, orange running, green done; red for failures.
+const BLUE = "#4f8cff";
+const ORANGE = "#ff9f43";
+const GREEN = "#3ecf8e";
+const RED = "#ef5b5b";
 const LIST_BELOW = 220; // a panel narrower than this draws the list, whatever the view
 const WIDE = 640; // from this width the graph reads left to right; below it, top to bottom
 const MIN_ZOOM = 0.62;
@@ -165,7 +170,7 @@ export default class PiSwarm extends View {
 
   /** In the sidebar: the strip grows into the panel and back, in place. */
   toggleSize() {
-    if (this.size.height >= EXPANDED_PX / 2) run("layout.resize", { id: BLOCK_ID, px: CHIP_PX });
+    if (this.size.height >= (EXPANDED_PX + CHIP_PX) / 2) run("layout.resize", { id: BLOCK_ID, px: CHIP_PX });
     else run("layout.resize", { id: BLOCK_ID, px: EXPANDED_PX });
   }
 
@@ -185,6 +190,7 @@ export default class PiSwarm extends View {
         .child(svg(`${ASSET}/arc.svg`).absolute().left(-size * 0.12).top(-size * 0.12).w(size * 1.24).h(size * 1.24).text_color(spinColor).spin(1000));
     }
     const mark = { done: "✓", failed: "✗", ready: "•", wait: "○", pending: "○" }[view.glyph] ?? "○";
+    if (size >= 20 && mark === "○") return ring(color, 1.5);
     return h_flex().flex_none().w(size).h(size).rounded(size).border(1.5).border_color(color).items_center().justify_center()
       .text_size(Math.round(size * 0.62)).text_color(color).child(mark);
   }
@@ -305,27 +311,47 @@ export default class PiSwarm extends View {
     return h_flex().items_end().children(drawer ? [drawer, chip] : [chip]);
   }
 
+  /** A thin ring with a short arc turning round it; the ring dims when nothing runs. */
+  spinner(size, live, c) {
+    return div().flex_none().relative().w(size).h(size)
+      .child(div().absolute().left(0).top(0).w(size).h(size).rounded(size).border(1.5).border_color(live ? c.border : c.raised))
+      .child(svg(`${ASSET}/arc.svg`).absolute().left(0).top(0).w(size).h(size).text_color(live ? c.accent : c.idle).when(live, (el) => el.spin(1100)));
+  }
+
   /**
-   * The sidebar strip, 32 px: one line, `swarm · idle` when nothing runs and
-   * the live counts when something does; a click grows the block into the
-   * panel in place.
+   * The sidebar widget: a spinner, the run's progress as one fill with its
+   * percentage, and under it three bare chips — queued (blue), running
+   * (orange), done (green). Titles, todos and the tools stay in the panel the
+   * widget grows into on a click.
    */
   renderStrip(c, now) {
-    const live = isLive(this.run, now);
-    const stats = this.run ? runStats(this.run, now) : null;
-    const text = live && stats
-      ? `swarm · ${stats.working} working · ${stats.done + stats.failed}/${this.run.children.length} · ${elapsed(now - this.run.startedAt, now)}`
-      : this.run && this.run.endedAt
-        ? `swarm · last run ${elapsed(this.run.endedAt - this.run.startedAt, now)} · ${stats.done + stats.failed}/${this.run.children.length}`
-        : "swarm · idle";
-    return h_flex().id("strip").size_full().px(10).gap(7).items_center().cursor_pointer()
+    const run = this.run;
+    const live = isLive(run, now);
+    const stats = run ? runStats(run, now) : { working: 0, done: 0, pending: 0, failed: 0 };
+    const total = run ? run.children.length : 0;
+    const settled = stats.done + stats.failed;
+    const percent = total ? Math.round((100 * settled) / total) : 0;
+    // The bar's share of the row: the width left by the padding, the spinner, the gaps and the percentage.
+    const barW = Math.max(60, this.size.width - 20 - 22 - 20 - 44);
+    const ink = live || run ? c.foreground : c.dim;
+    const bar = h_flex().flex_1().min_w(0).h(6).rounded(3).bg(c.raised).overflow_hidden()
+      .when(settled > 0, (el) => el.child(div().h(6).flex_none().bg(live ? c.accent : GREEN).w(Math.round((barW * settled) / total))));
+    const chip = (color, count) => h_flex().flex_1().min_w(0).h(24).gap(7).justify_center().items_center().rounded(12).bg(c.raised)
+      .child(div().flex_none().w(10).h(10).rounded(10).bg(count > 0 ? color : c.border))
+      .child(div().flex_none().text_size(12).font_weight(600).text_color(count > 0 ? c.foreground : c.dim).whitespace_nowrap().child(String(count)));
+    return v_flex().id("strip").size_full().p(10).gap(8).cursor_pointer()
       .hover((s) => s.bg(c.hover))
       .on_click(() => this.toggleSize())
-      // The strip is its own root: it must hear the block grow, or it would never become the panel.
+      // The widget is its own root: it must hear the block grow, or it would never become the panel.
       .on_size_change((size, cx) => this.noteSize(size, cx))
-      .child(this.glyph(live ? "running" : "pending", 13, live ? c.accent : c.idle, c.accent))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(live ? c.foreground : c.muted).whitespace_nowrap().child(text))
-      .child(div().flex_none().text_size(11).text_color(c.dim).child("▸"));
+      .child(h_flex().gap(10).items_center()
+        .child(this.spinner(22, live, c))
+        .child(bar)
+        .child(div().flex_none().text_size(13).font_weight(600).text_color(ink).whitespace_nowrap().child(run ? `${percent}%` : "–")))
+      .child(h_flex().gap(5)
+        .child(chip(BLUE, stats.pending))
+        .child(chip(ORANGE, stats.working))
+        .child(chip(GREEN, stats.done)));
   }
 
   render(cx) {
@@ -333,7 +359,7 @@ export default class PiSwarm extends View {
     const now = Date.now();
     const place = placement();
     if (place) return this.renderChip(c, now, place) ?? div();
-    if (this.size.height > 0 && this.size.height < 64) return this.renderStrip(c, now);
+    if (this.size.height > 0 && this.size.height < (EXPANDED_PX + CHIP_PX) / 2) return this.renderStrip(c, now);
     const run = this.run;
     const narrow = this.size.width < LIST_BELOW;
     const graph = narrow || this.view === "list" ? false : true;
