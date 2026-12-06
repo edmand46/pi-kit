@@ -64,7 +64,7 @@ test("the row: the call header alone, then the live view with a bar per child, t
 		assert.equal(lines.length, 2 + results.length, "a header, the overall bar, and a row per child");
 		assert.match(lines[2], /^█{10} ✓ explorer\s+Task 1 — Map the modules\s+done\s+· \d+s$/);
 	const raw = live.render(120) as readonly string[];
-	assert.match(raw[1], /^\x1b\d+m█{7}\x1b\[0m\x1b\d+m█{13}\x1b\[0m(?:\x1b\d+m)? 33%/, "the share colored, the rest dim: a track");
+	assert.match(raw[1], /^\x1b\[\d+m█{7}\x1b\[0m\x1b\[\d+m█{13}\x1b\[0m(?:\x1b\[\d+m)? 33%/, "the share colored, the rest dim: a track");
 		assert.match(lines[3], /^█{10} ◐ solver\s+Task 2 — Rewrite the status line\s+edit src\/b\.ts\s+· \d+s · 1 calls$/);
 		assert.match(lines[4], /^█{10} ○ worker\s+Task 3 — Ship it\s+pending\s+· \d+s$/);
 		assert.ok(lines.every((line) => line.length <= 120), "no line wider than the terminal");
