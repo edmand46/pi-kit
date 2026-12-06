@@ -33,7 +33,10 @@ its header and rows and resizes itself (`layout.resize`) when the rows change â€
 when nothing runs. Set it up with a block
 `{ "id": "swarm", "type": "block", "size": { "px": 34 }, "content": { "mod": "pi-swarm" } }` at
 the end of the sidebar's lists column. As a floating block the same mod is only a chip (a drawer on
-hover); opened with `props: { tab: true }` it is the full graph panel.
+hover); opened with `props: { tab: true }` it is the full graph panel. `npm run swarm:demo -- 120`
+in pi-kit (`demo.mjs`) makes a pretend run for poking: three dummy core terminals printing a fake
+digest, a state file with a plan and children in every state, updated every few seconds, ended after
+the given seconds.
 
 ## How it behaves
 
@@ -64,8 +67,9 @@ cubic curves painted with the GPUI `window.paint_path`; colors from `theme()`. C
 ## Done when
 
 - `herdr-app check ~/.config/herdr-app/mods/pi-swarm` passes.
-- A run file in `~/.pi/agent/subagents/` draws its cards and edges within a second, and clicking a
-  card with a `terminal` peeks it.
+- `npm run swarm:demo -- 60` in pi-kit: the sidebar shows "Swarm" with its progress and the running
+  rows; a row's click peeks a dummy terminal; the header's click opens the graph tab with cards and
+  edges; after a minute the run ends and the rows go.
 - `node --test test/herdr/graph.test.ts` in pi-kit passes.
 
 The source lives in pi-kit (`herdr/pi-swarm/`); `npm run herdr:install` there copies it here.

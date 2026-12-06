@@ -21,7 +21,6 @@ const BLUE = "#4f8cff";
 const ORANGE = "#ff9f43";
 const GREEN = "#3ecf8e";
 const RED = "#ef5b5b";
-const LIST_BELOW = 220; // a panel narrower than this draws the list, whatever the view
 const WIDE = 640; // from this width the graph reads left to right; below it, top to bottom
 const MIN_ZOOM = 0.62;
 
@@ -56,7 +55,6 @@ export default class PiSwarm extends View {
     this.h = cx.focus_handle();
     this.dir = `${home()}/.pi/agent/subagents`;
     this.run = null;
-    this.view = "graph";
     this.selected = null;
     this.size = { width: 0, height: 0 };
     this.error = null;
@@ -94,8 +92,7 @@ export default class PiSwarm extends View {
   }
 
   onCommand(command) {
-    if (command === "toggle-view") this.view = this.view === "graph" ? "list" : "graph";
-    else if (command === "open-tab") this.openTab();
+    if (command === "open-tab") this.openTab();
     else if (command === "select-next") this.moveSelection(1);
     else if (command === "select-prev") this.moveSelection(-1);
     else if (command === "peek") this.peekSelected();
@@ -286,11 +283,6 @@ export default class PiSwarm extends View {
       .child(div().flex_none().truncate().max_w(140).text_size(11).text_color(c.dim).whitespace_nowrap().child(node.status === "running" ? activityOf(node, now) : facts.join(" · ")));
   }
 
-  listView(c, now) {
-    const rows = this.orderedNodes().map((node) => this.listRow(c, node, now));
-    return v_flex().size_full().overflow_y_scrollbar().p(4).gap(2).children(rows);
-  }
-
   /**
    * The floating copy: a chip while a run is live, nothing otherwise; the
    * drawer beside it opens on hover and lists the run row by row. The chip
@@ -377,8 +369,6 @@ export default class PiSwarm extends View {
     if (place) return this.renderChip(c, now, place) ?? div();
     if (props()?.tab !== true) return this.renderSidebar(c, now);
     const run = this.run;
-    const narrow = this.size.width < LIST_BELOW;
-    const graph = narrow || this.view === "list" ? false : true;
     const stats = run ? runStats(run, now) : null;
     const live = isLive(run, now);
     const total = run ? run.children.length : 0;
@@ -413,8 +403,6 @@ export default class PiSwarm extends View {
     const header = v_flex().p(10).pb(6).gap(3).children(headerChildren);
 
     const toolbar = h_flex().px(10).pb(6).gap(6)
-      .child(this.chip(c, "graph", graph, "graph", "toggle-view"))
-      .child(this.chip(c, "list", !graph, "list", "toggle-view"))
       .child(div().flex_1())
       .when(Boolean(run?.parentTerminal), (el) => el.child(this.chip(c, "parent", false, "parent", "focus-parent", () => this.focusParent())));
 
@@ -422,11 +410,9 @@ export default class PiSwarm extends View {
       ? v_flex().size_full().items_center().justify_center().p(16).gap(6)
           .child(div().text_size(12).text_color(c.dim).child("No subagent run yet."))
           .child(div().text_size(11).text_color(c.dim).child("A subagent call in pi writes its state here; inside a Herdr terminal each child is a terminal you can peek at."))
-      : graph
-        ? this.graphView(c, now)
-        : this.listView(c, now);
+      : this.graphView(c, now);
 
-    const legend = graph && run
+    const legend = run
       ? h_flex().px(10).py(5).gap(12).text_size(10).text_color(c.dim).whitespace_nowrap()
           .child(this.swatch(c, c.accent, 2, null, "active"))
           .child(this.swatch(c, c.border, 1.5, null, "needs"))
@@ -438,8 +424,7 @@ export default class PiSwarm extends View {
     return v_flex().id("root").size_full().bg(c.chrome).text_size(12).track_focus(this.h)
       .on_key_down((e, cx) => {
         const key = e.key;
-        if (key === "g") this.view = this.view === "graph" ? "list" : "graph";
-        else if (key === "j" || key === "down") this.moveSelection(1);
+        if (key === "j" || key === "down") this.moveSelection(1);
         else if (key === "k" || key === "up") this.moveSelection(-1);
         else if (key === "enter") this.peekSelected();
         else if (key === "t") this.openTab();

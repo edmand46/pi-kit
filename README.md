@@ -500,7 +500,9 @@ pi-kit's subagents become terminals of its own (see [subagent](#subagent)). `her
 mod for the Herdr desktop app that draws a run as a live graph: the plan's tasks and the agents on
 them — or the children of an ad-hoc call — as cards joined by their dependencies, each card showing
 what its agent is doing now. Click a card to peek at the child's terminal; right-click keeps it as a
-pane. It reads `~/.pi/agent/subagents/*.json` and nothing else.
+pane. It reads `~/.pi/agent/subagents/*.json` and nothing else. `npm run swarm:demo -- 120` makes a
+pretend run — three dummy Herdr terminals printing a fake digest and a live state file for two
+minutes — to poke at it without a model.
 
 ![pi swarm](herdr/pi-swarm/preview.png)
 
@@ -522,10 +524,10 @@ That is how it is set up here — a block at the end of the sidebar's lists colu
 { "id": "swarm", "type": "block", "size": { "px": 34 }, "content": { "mod": "pi-swarm" } }
 ```
 
-Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel on the right
-the first time it sees the folder; from then on the layout decides. Keys inside the panel: `g` graph
-or list, `j`/`k` select, `enter` peek, `t` open in a tab. The graph's layout and status logic is
-pure (`graph.js`) and tested by pi-kit.
+Docked as a block of its own (`place: right` in `mod.json`), Herdr shows it as a panel the first
+time it sees the folder; from then on the layout decides. Keys inside the panel: `j`/`k` select a
+card, `enter` peek it, `t` open in a tab. The graph's layout and status logic is pure (`graph.js`)
+and tested by pi-kit.
 
 ## Develop
 

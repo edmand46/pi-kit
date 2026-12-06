@@ -21,7 +21,8 @@
   sidebar block the same mod is a section in the agents list's language — a "Swarm" header line
   with the run's progress, its percentage and the spinner, and the agents at work as rows like the
   list's; a row's click peeks that child's terminal at once, the header's opens the graph in a tab,
-  and the block resizes itself to its rows. As a floating block it is a chip.
+  and the block resizes itself to its rows. The panel is the graph alone (the list view is gone),
+  and `npm run swarm:demo` makes a pretend run with dummy Herdr terminals to poke at it.
 
 ## [1.4.0] - 2026-12-06
 
