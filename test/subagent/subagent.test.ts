@@ -69,7 +69,7 @@ function discoverIsolated(scope: "user" | "project" | "both" = "user", glmJson?:
 }
 const BUILTIN = discoverIsolated().agents;
 
-test("pi-kit ships explorer, reviewer, worker and solver as built-in agents — explorer fixed on glm-5.3-flash at high, the others on the router's models", () => {
+test("pi-kit ships explorer, reviewer, worker and solver as built-in agents — explorer and worker fixed on glm-5.3-flash at high, the others on the router's models", () => {
 	const byName = new Map(BUILTIN.map((agent) => [agent.name, agent]));
 	assert.deepEqual(
 		BUILTIN.map((agent) => agent.name).sort(),
@@ -79,7 +79,7 @@ test("pi-kit ships explorer, reviewer, worker and solver as built-in agents — 
 	assert.equal(byName.get("explorer")?.thinking, "high");
 	assert.deepEqual(byName.get("explorer")?.requires, [], "explorer needs no spec");
 	assert.deepEqual(byName.get("explorer")?.tools, ["read", "grep", "find", "ls", "bash"]);
-	assert.equal(byName.get("worker")?.model, "zai/glm-5.3-flash");
+	assert.equal(byName.get("worker")?.model, "zai/glm-5.3-flash", "fixed too: the code A/B pick");
 	assert.equal(byName.get("worker")?.thinking, "high");
 	assert.deepEqual(byName.get("worker")?.requires, ["spec"]);
 	assert.equal(byName.get("solver")?.model, "zai/glm-5.4");
@@ -108,7 +108,8 @@ test("router:flash and router:main follow glm.json; a literal model stays; an un
 	const byName = new Map(custom.map((agent) => [agent.name, agent]));
 	assert.equal(byName.get("explorer")?.model, "zai/glm-5.3-flash", "the explorer is fixed, not on the router");
 	assert.equal(byName.get("solver")?.model, "openrouter/glm-5.4");
-	assert.equal(byName.get("worker")?.model, "openrouter/glm-5.3-flash", "the built-in follows the configured router");
+	assert.equal(byName.get("worker")?.model, "zai/glm-5.3-flash", "the worker is fixed, not on the router");
+	assert.equal(byName.get("solver")?.model, "openrouter/glm-5.4", "a router agent follows the configured router");
 	assert.equal(byName.get("worker")?.thinking, "high", "the thinking level is the agent's own");
 	assert.equal(DEFAULT_CONFIG.router.flash, "zai/glm-5.3-flash");
 });

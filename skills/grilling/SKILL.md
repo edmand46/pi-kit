@@ -96,8 +96,12 @@ to the user — a default you picked, a reference you extrapolated from, "здр
 that lists "assumptions I did not ask about" is a plan written too early.
 
 **Agent per task** — propose, the user decides:
-- `worker` (GLM-5.3-flash): dumb but voluminous — mechanical edits, renaming,
-  boilerplate, migrating call sites, writing tests to a given shape.
+- `worker` (GLM-5.3-flash, high): a twenty-fourth of the price — but only when the
+  section specifies every change: exact text or lines to replace, a template to
+  fill, call sites to migrate, tests to a given shape. Any row whose behaviour
+  has a boundary to get right or a rule to infer is a `solver`, whatever its
+  size: in a code A/B the worker missed exactly such a boundary and reported no
+  reading of its own to catch.
 - `solver` (GLM-5.4): needs judgment — cross-cutting changes, subtle debugging,
   design freedom inside the task's boundaries.
 - `self`: not delegated at all — one coherent change with tight coupling, or
