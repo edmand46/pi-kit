@@ -193,7 +193,7 @@ runs the child on the dispatching session's model.
 | `explorer` | `zai/glm-5.3-flash`, `high` | read, grep, find, ls, bash — read-only | Facts with `path:line` evidence; needs no spec. Line numbers only from `read`/`grep -n`, files read before answering |
 | `worker` | `zai/glm-5.3-flash`, `high` | + edit, write | One task of an approved plan: voluminous, mechanical — only where the section specifies every change; no readings of its own |
 | `solver` | `router:main`, `high` | + edit, write | One task of an approved plan that needs judgment |
-| `reviewer` | `router:main`, `high` | read, grep, find, ls, bash — read-only | Reviews one landed row of an approved plan by its diff and acceptance: `pass`, `issues` or `blocked`; needs a spec |
+| `reviewer` | `router:main`, `high` | read, grep, find, ls, bash — read-only | Reviews one landed row of an approved plan by its diff and acceptance: `pass`, `issues` or `blocked`; needs a spec. Stays on the main model: in an A/B on three diffs with known bugs, `glm-5.3-flash` passed the systematic one |
 
 - **Spec gate.** `worker`, `solver` and `reviewer` run only with `spec` pointing at a plan file whose
   frontmatter says `status: approved`; the task text is one task of that plan. A `task: "Task N"`

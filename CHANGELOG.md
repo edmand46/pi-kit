@@ -3,6 +3,10 @@
 ## [1.9.0] - 2026-12-06
 
 ### subagent
+- The `reviewer` stays on the router's main model, with the numbers to show for it: on the same three diffs with known bugs, `glm-5.4` high named
+  the real issue in each (`pass` / `issues` / `issues` — the off-by-one at a `maxLength` boundary, a multi-character separator cut) and `glm-5.3-flash`
+  high passed the systematic one and found a marginal one elsewhere (`pass` / `issues` / `pass`): a sixth of the price for a third of the sight —
+  and with flash workers, a flash reviewer is the blind leading the blind
 - The `worker` is fixed on `glm-5.3-flash` at `high` too, with two rules in its body: no readings of its own — a boundary or a rule the section leaves
   open goes to Notes, the row is a solver's — and a test per boundary the section names. A code A/B on one plan row, three workers: flash high
   matched `glm-5.4` high on everything mechanical at a twenty-fourth of the price ($0.013 against $0.312) and missed one `maxLength` boundary its
