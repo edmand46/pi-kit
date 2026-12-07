@@ -69,14 +69,14 @@ function discoverIsolated(scope: "user" | "project" | "both" = "user", glmJson?:
 }
 const BUILTIN = discoverIsolated().agents;
 
-test("pi-kit ships explorer, reviewer, worker and solver as built-in agents on the router's models", () => {
+test("pi-kit ships explorer, reviewer, worker and solver as built-in agents — explorer fixed on glm-5.3-flash at high, the others on the router's models", () => {
 	const byName = new Map(BUILTIN.map((agent) => [agent.name, agent]));
 	assert.deepEqual(
 		BUILTIN.map((agent) => agent.name).sort(),
 		["explorer", "reviewer", "solver", "worker"],
 	);
-	assert.equal(byName.get("explorer")?.model, "zai/glm-5.3-flash");
-	assert.equal(byName.get("explorer")?.thinking, "low");
+	assert.equal(byName.get("explorer")?.model, "zai/glm-5.3-flash", "fixed, whatever the router says: the A/B pick");
+	assert.equal(byName.get("explorer")?.thinking, "high");
 	assert.deepEqual(byName.get("explorer")?.requires, [], "explorer needs no spec");
 	assert.deepEqual(byName.get("explorer")?.tools, ["read", "grep", "find", "ls", "bash"]);
 	assert.equal(byName.get("worker")?.model, "zai/glm-5.3-flash");
@@ -106,8 +106,9 @@ test("router:flash and router:main follow glm.json; a literal model stays; an un
 	assert.deepEqual(resolveRouterModels([{ model: "router:flash" }, { model: "zai/x" }, {}], router), [{ model: "other/quick" }, { model: "zai/x" }, {}]);
 	const custom = discoverIsolated("user", { router: { flash: "openrouter/glm-5.3-flash", main: "openrouter/glm-5.4" } }).agents;
 	const byName = new Map(custom.map((agent) => [agent.name, agent]));
-	assert.equal(byName.get("explorer")?.model, "openrouter/glm-5.3-flash", "the built-in follows the configured router");
+	assert.equal(byName.get("explorer")?.model, "zai/glm-5.3-flash", "the explorer is fixed, not on the router");
 	assert.equal(byName.get("solver")?.model, "openrouter/glm-5.4");
+	assert.equal(byName.get("worker")?.model, "openrouter/glm-5.3-flash", "the built-in follows the configured router");
 	assert.equal(byName.get("worker")?.thinking, "high", "the thinking level is the agent's own");
 	assert.equal(DEFAULT_CONFIG.router.flash, "zai/glm-5.3-flash");
 });
@@ -153,7 +154,7 @@ test("buildPiArgs: headless, no session, the agent's model and thinking, its too
 	assert.deepEqual(buildPiArgs(explorer, { model: "zai/glm-5.4", thinkingLevel: "max" }), [
 		"--mode", "json", "-p", "--no-session",
 		"--model", "zai/glm-5.3-flash",
-		"--thinking", "low",
+		"--thinking", "high",
 		"--tools", "read,grep,find,ls,bash",
 		"--no-mcp",
 	]);

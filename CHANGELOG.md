@@ -3,6 +3,10 @@
 ## [1.9.0] - 2026-12-06
 
 ### subagent
+- The `explorer` is fixed on `glm-5.3-flash` at `high`, with two rules in its body: line numbers only from `read` and `grep -n` — a dump
+  through `cat`/`sed -n` has none, and a reconstructed one is a guess — and read the file around a grep hit before answering. An A/B on one
+  facts task, run twice: flash high was the fullest of three both times, at $0.03 against $0.09–0.14 for `glm-5.4` low, which answered from
+  one grep with half "Not found" in its second run; flash low was fast and cheap and wrong on `path:line` both times
 - `reviewer`: a read-only built-in agent (`router:main`, high; read, grep, find, ls, bash; `requires: spec`) that reviews one landed row of an
   approved plan — the row's section and Context, `git diff HEAD -- <Files>` plus untracked files read in full, the row's acceptance run itself —
   and answers `## Verdict` (`pass` | `issues` | `blocked`) with `## Issues` (path:line, what is wrong, against which requirement), `## Checks`

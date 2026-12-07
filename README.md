@@ -112,8 +112,10 @@ modules stay active under the router: pi routes first, then the request reaches 
 physical model.
 
 `main` and `flash` are `provider/model-id`, so the two can live on different providers. They also
-steer the built-in subagents: `model: "router:flash"` (explorer, worker) or `"router:main"` (solver, reviewer)
-in an agent file runs on that model. `degradeAfterEdit` is the cheap mode: once `main` has made its
+steer the built-in subagents: `model: "router:flash"` (worker) or `"router:main"` (solver, reviewer)
+in an agent file runs on that model. The `explorer` is fixed on `zai/glm-5.3-flash` at `high`: on the same
+facts task it was the fullest of three runs — fuller than `glm-5.4` at `low`, which answered from one grep
+in a second run — at a third of the price. `degradeAfterEdit` is the cheap mode: once `main` has made its
 first successful edit or write in a turn, the rest of the turn runs on `flash` at `high` — one
 prompt-cache miss per turn, off by default. `contextWindow` and `maxTokens` are what pi shows for
 `glm-auto` until its first answer; afterwards the limits of the model that answered apply.
@@ -186,7 +188,7 @@ runs the child on the dispatching session's model.
 
 | Agent | Model | Tools | For |
 | --- | --- | --- | --- |
-| `explorer` | `router:flash`, `low` | read, grep, find, ls, bash — read-only | Facts with `path:line` evidence; needs no spec |
+| `explorer` | `zai/glm-5.3-flash`, `high` | read, grep, find, ls, bash — read-only | Facts with `path:line` evidence; needs no spec. Line numbers only from `read`/`grep -n`, files read before answering |
 | `worker` | `router:flash`, `high` | + edit, write | One task of an approved plan: voluminous, mechanical |
 | `solver` | `router:main`, `high` | + edit, write | One task of an approved plan that needs judgment |
 | `reviewer` | `router:main`, `high` | read, grep, find, ls, bash — read-only | Reviews one landed row of an approved plan by its diff and acceptance: `pass`, `issues` or `blocked`; needs a spec |
@@ -199,8 +201,8 @@ runs the child on the dispatching session's model.
 - **No nesting.** A child cannot spawn subagents: its tools are an allowlist, and the `subagent`
   tool refuses to run inside a child (`PIKIT_SUBAGENT=1` is set in the child's environment).
 - **Lean children.** `--no-session`, no MCP unless the agent's tools name an MCP tool, the agent's
-  `model:` and `thinking:` from its frontmatter — so flash runs at `low` for recon and at `high` for
-  implementation.
+  `model:` and `thinking:` from its frontmatter — so the worker runs `flash` at `high` for implementation, and
+  the explorer runs `glm-5.3-flash` at `high` for recon.
 - **Accounted.** A child's usage is recorded in the parent with `pi.appendUsage` (`kind: subagent`,
   the agent's name as note), so the footer and `/session` count it.
 - **Modes.** `single` (agent + task), `parallel` (up to 4 at once) and `chain` come from the
