@@ -15,6 +15,24 @@ ctx 34% ███░░░░░ · ↑12.3k ↓4.1k · 34 t/s · avg 28 · ⟳ 
 The dashboard hides automatically on short or narrow terminals. Its exact
 thresholds are `rows >= 30` and `columns >= 80`.
 
+Under 45 rows the whole chrome folds into the frame's three rows. pi gives the
+editor's slot three rows whatever the editor draws — a frame stripped there is
+padded back with blank lines — so on a short terminal the frame is where the
+information goes:
+
+```
+╭─ ⠋ working · deepseek-flash · high ──────────────────────── bash npm test 3.2s ─╮
+│ hello world                                                                     │
+╰─ main* · ±3 · +142 -38 · ctx 34% ███░░░░░ · $0.042 · ~/project ──── 12m 04s · 11:43 ☾ off-peak ─╯
+```
+
+The bottom border carries the branch, the diff, the context gauge, the cost and
+the cwd on the left, the session time, the extension statuses and the clock on
+the right, whole segments going by priority when the border is narrow. Tokens,
+speed and cache hit rate are shown on the tall layout only. The dashboard
+widget and the footer render nothing there, `f2` and `/bottom dashboard` say
+why, and the layout follows the terminal as it is resized.
+
 ## Install
 
 It ships in this package, so `pi install` loads it on startup. After changing
@@ -50,15 +68,17 @@ a message written before timings existed), the last value is `—`. A rate below
 1 token per second also renders as `—`.
 
 The footer is exactly one line, so the chrome never costs more than the framed
-editor's two border rows plus the optional two dashboard rows.
+editor's two border rows plus the optional two dashboard rows — and under 45
+rows (`COMPACT_MAX_ROWS` in `config.ts`) three rows in all: the frame alone,
+its bottom border carrying the footer's key segments.
 
 ## Commands
 
 | Command | Meaning |
 |---|---|
-| `/bottom` | Show the current state |
+| `/bottom` | Show the current state, the layout among it: `compact (under 45 rows)` or `full` |
 | `/bottom on` / `off` | Enable or disable all bottom chrome |
-| `/bottom dashboard` | Toggle the dashboard |
+| `/bottom dashboard` | Toggle the dashboard; on the compact layout it says the frame carries it |
 | `/bottom icons unicode\|ascii\|nerd` | Choose the glyph set |
 | `/bottom frame [on\|off]` | Toggle the framed editor |
 | `/bottom spinner [on\|off]` | Toggle the animated spinner |

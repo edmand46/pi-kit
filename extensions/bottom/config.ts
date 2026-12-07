@@ -55,6 +55,14 @@ export const DEFAULT_CONFIG: BottomConfig = {
 	},
 };
 
+/**
+ * Below this many terminal rows the chrome folds into the editor's frame: the footer's context
+ * gauge, cost, session time and clock ride the bottom border, and the dashboard widget and the
+ * footer step aside. pi gives the editor's slot three rows whatever the editor draws, so there the
+ * frame is where the information goes; the widget would cost a fourth row for pi's spacer alone.
+ */
+export const COMPACT_MAX_ROWS = 45;
+
 export function configPath(): string {
 	return join(getAgentDir(), "bottom.json");
 }

@@ -5,7 +5,10 @@
 ### the transcript keeps its height
 - `ask_user_question` is one line in the transcript — the header and the option count while the dialog is open, the answers once it
   closes — shadowing the dialog package's preview row: on a 45-row panel the dialog took 70% of the height and the agent's text had
-  the rest minus a three-row box. The bottom chrome drops the editor frame under 45 rows, and `config/rpiv-todo/config.json`
+  the rest minus a three-row box. Under 45 rows the bottom chrome folds into the frame's three rows: pi pads the
+  editor's slot to three rows whatever the editor draws, so stripping the frame saved nothing — the bottom border now
+  carries the footer's gauge, cost, session time and clock, the dashboard widget and the footer render nothing, and
+  the layout follows the terminal as it is resized; `scripts/probe-bottom.sh 42` shows it. `config/rpiv-todo/config.json`
   (`maxWidgetLines: 4` against the default 12) is the copy of the todo widget's budget — copy it to `~/.config/rpiv-todo/`
 
 ### subagent

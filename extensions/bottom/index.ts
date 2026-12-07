@@ -1,20 +1,46 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+	COMPACT_MAX_ROWS,
 	configPath,
 	resetConfig,
 	saveConfig,
 	type BottomConfig,
 	type DashboardMode,
 	type IconSet,
-} from "./config";
-import { BottomDashboard, BottomEditor, BottomFooter } from "./components";
-import { BottomModel } from "./state";
+} from "./config.ts";
+import { BottomDashboard, BottomEditor, BottomFooter } from "./components.ts";
+import { BottomModel } from "./state.ts";
 
 const WIDGET_KEY = "bottom-dashboard";
 
 export default function bottomExtension(pi: ExtensionAPI): void {
 	const model = new BottomModel(pi);
 	let installed = false;
+	let widgetRegistered = false;
+
+	/**
+	 * The dashboard widget belongs to the tall layout. On the compact one the frame carries the
+	 * information, and pi puts a blank row above any widget, so the widget would cost a fourth row.
+	 */
+	const syncDashboardWidget = (ctx: ExtensionContext): void => {
+		if (model.compact) {
+			if (widgetRegistered) {
+				ctx.ui.setWidget(WIDGET_KEY, undefined);
+				widgetRegistered = false;
+			}
+			return;
+		}
+		if (widgetRegistered) return;
+		ctx.ui.setWidget(
+			WIDGET_KEY,
+			(tui, theme) => {
+				model.tui = tui;
+				return new BottomDashboard(model, theme);
+			},
+			{ placement: model.config.dashboardPlacement },
+		);
+		widgetRegistered = true;
+	};
 
 	const restore = (ctx: ExtensionContext): void => {
 		if (installed && ctx.mode === "tui") {
@@ -28,6 +54,8 @@ export default function bottomExtension(pi: ExtensionAPI): void {
 			}
 		}
 		installed = false;
+		widgetRegistered = false;
+		model.onLayoutChange = undefined;
 		model.stopTimers();
 		model.tui = undefined;
 		model.footerData = undefined;
@@ -60,14 +88,16 @@ export default function bottomExtension(pi: ExtensionAPI): void {
 			ctx.ui.setEditorComponent(undefined);
 		}
 
-		ctx.ui.setWidget(
-			WIDGET_KEY,
-			(tui, theme) => {
-				model.tui = tui;
-				return new BottomDashboard(model, theme);
-			},
-			{ placement: model.config.dashboardPlacement },
-		);
+		// The footer's factory has run above, so the terminal's size is known: the layout follows it,
+		// and keeps following it when the terminal is resized (BottomModel.noteLayout).
+		model.onLayoutChange = undefined;
+		model.noteLayout();
+		// A resize noticed on the last render before `/bottom off` or a shutdown fires after `restore`
+		// cleared the hook; an uninstalled chrome has no widget to sync.
+		model.onLayoutChange = () => {
+			if (installed) syncDashboardWidget(ctx);
+		};
+		syncDashboardWidget(ctx);
 
 		installed = true;
 		model.resume();
@@ -143,7 +173,7 @@ export default function bottomExtension(pi: ExtensionAPI): void {
 			const command = rawCommand?.toLowerCase();
 
 			if (!command || command === "status") {
-				ctx.ui.notify(describe(model.config), "info");
+				ctx.ui.notify(describe(model), "info");
 				return;
 			}
 
@@ -239,7 +269,7 @@ export default function bottomExtension(pi: ExtensionAPI): void {
 			}
 			if (needsApply) apply(ctx);
 			else model.requestRender();
-			ctx.ui.notify(describe(model.config), "info");
+			ctx.ui.notify(describe(model), "info");
 		},
 	});
 }
@@ -249,6 +279,13 @@ function toggleDashboard(
 	ctx: ExtensionContext,
 	notify = true,
 ): void {
+	if (model.compact) {
+		// Nothing to show or hide: on a short terminal the frame's borders carry the information.
+		if (notify) {
+			ctx.ui.notify(`bottom dashboard: folded into the frame on this terminal (under ${COMPACT_MAX_ROWS} rows)`, "info");
+		}
+		return;
+	}
 	const next: DashboardMode = model.dashboardVisible ? "off" : "on";
 	model.config.dashboard = next;
 	if (!saveConfig(model.config)) {
@@ -258,7 +295,8 @@ function toggleDashboard(
 	if (notify) ctx.ui.notify(`bottom dashboard: ${next}`, "info");
 }
 
-function describe(config: BottomConfig): string {
+function describe(model: BottomModel): string {
+	const config = model.config;
 	const dashboard =
 		config.dashboard === "auto"
 			? "auto"
@@ -272,5 +310,6 @@ function describe(config: BottomConfig): string {
 		`frame ${config.frameEditor ? "on" : "off"}`,
 		`spinner ${config.spinner ? "on" : "off"}`,
 		`dash ${config.dashboardPlacement === "belowEditor" ? "below" : "above"}`,
+		`layout ${model.compact ? `compact (under ${COMPACT_MAX_ROWS} rows)` : "full"}`,
 	].join(" · ");
 }

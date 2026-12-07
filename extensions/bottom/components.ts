@@ -11,18 +11,19 @@ import {
 	sliceByColumn,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
-import { getIcons } from "./format";
-import type { BottomModel } from "./state";
-import { renderBottomBorder as renderBottom, renderDashboard, renderFooterLine, renderTopBorder as renderTop } from "./render";
+import { getIcons } from "./format.ts";
+import type { BottomModel } from "./state.ts";
+import { renderBottomBorder as renderBottom, renderCompactBottomBorder, renderDashboard, renderFooterLine, renderTopBorder as renderTop } from "./render.ts";
 
 export class BottomFooter implements Component {
 	private unsubscribe?: () => void;
+	private model: BottomModel;
+	private theme: Theme;
 
-	constructor(
-		private model: BottomModel,
-		private theme: Theme,
-		private footerData: ReadonlyFooterDataProvider,
-	) {
+	// No parameter properties: the kit's tests import this file under node's strip-only TypeScript.
+	constructor(model: BottomModel, theme: Theme, footerData: ReadonlyFooterDataProvider) {
+		this.model = model;
+		this.theme = theme;
 		model.footerData = footerData;
 		model.branch = footerData.getGitBranch();
 		void model.refreshGit(true);
@@ -36,7 +37,7 @@ export class BottomFooter implements Component {
 	invalidate(): void {}
 
 	render(width: number): string[] {
-		if (width <= 0) return [];
+		if (width <= 0 || this.model.compact) return [];
 		return [renderFooterLine(this.model, this.theme, width)];
 	}
 
@@ -47,10 +48,13 @@ export class BottomFooter implements Component {
 }
 
 export class BottomDashboard implements Component {
-	constructor(
-		private model: BottomModel,
-		private fullTheme: Theme,
-	) {}
+	private model: BottomModel;
+	private fullTheme: Theme;
+
+	constructor(model: BottomModel, fullTheme: Theme) {
+		this.model = model;
+		this.fullTheme = fullTheme;
+	}
 
 	invalidate(): void {}
 
@@ -62,22 +66,21 @@ export class BottomDashboard implements Component {
 	dispose(): void {}
 }
 
-/** Below this many rows the frame costs more than it gives: two border rows on a 40-row panel, next to a dialog that already takes 70%. */
-export const FRAME_MIN_ROWS = 45;
-
 export class BottomEditor extends CustomEditor {
-	private terminalRows: () => number;
+	private model: BottomModel;
+	private fullTheme: Theme;
 
 	constructor(
 		tui: TUI,
 		editorTheme: EditorTheme,
 		keybindings: KeybindingsManager,
-		private model: BottomModel,
-		private fullTheme: Theme,
+		model: BottomModel,
+		fullTheme: Theme,
 	) {
 		super(tui, editorTheme, keybindings, { paddingX: 2 });
+		this.model = model;
+		this.fullTheme = fullTheme;
 		model.tui = tui;
-		this.terminalRows = () => tui.terminal.rows;
 	}
 
 	setPaddingX(padding: number): void {
@@ -92,18 +95,19 @@ export class BottomEditor extends CustomEditor {
 	}
 
 	protected renderBottomBorder(width: number, hiddenLineCount: number): string {
+		// The compact layout's bottom border is the footer too; the widget and the footer are gone.
+		if (this.model.compact) {
+			return renderCompactBottomBorder(this.model, this.fullTheme, this.borderColor, width, hiddenLineCount);
+		}
 		return renderBottom(this.model, this.fullTheme, this.borderColor, width, hiddenLineCount);
 	}
 
 	render(width: number): string[] {
+		// pi gives the editor's slot three rows whatever the editor draws, so the frame's two borders
+		// are paid for everywhere: on a short terminal they carry the dashboard's and the footer's
+		// segments (see BottomModel.compact), and here they frame the text with the side edges.
+		this.model.noteLayout();
 		const lines = super.render(width);
-		// No frame on a short terminal: pi draws the editor between a top and a bottom border line — the
-		// autocomplete rows, when any, follow the bottom one — and the side edges are the frame's own.
-		if (this.terminalRows() < FRAME_MIN_ROWS) {
-			if (lines.length < 2) return lines;
-			const bottom = 1 + contentLineCount(this, lines.length);
-			return bottom < lines.length ? [...lines.slice(1, bottom), ...lines.slice(bottom + 1)] : lines.slice(1, -1);
-		}
 		const count = contentLineCount(this, lines.length);
 		if (width < 8 || count <= 0) return lines;
 

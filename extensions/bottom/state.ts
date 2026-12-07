@@ -5,8 +5,8 @@ import type {
 	ThemeColor,
 } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { loadConfig, type BottomConfig } from "./config";
-import { firstLine, peakClock, type PeakClock } from "./format";
+import { COMPACT_MAX_ROWS, loadConfig, type BottomConfig } from "./config.ts";
+import { firstLine, peakClock, type PeakClock } from "./format.ts";
 
 export interface ToolRun {
 	id: string;
@@ -112,7 +112,10 @@ export class BottomModel {
 	private busyTimer?: ReturnType<typeof setInterval>;
 	private clockTimer?: ReturnType<typeof setInterval>;
 
-	constructor(private pi: ExtensionAPI) {
+	private pi: ExtensionAPI;
+
+	constructor(pi: ExtensionAPI) {
+		this.pi = pi;
 		this.config = loadConfig();
 	}
 
@@ -160,6 +163,32 @@ export class BottomModel {
 		const rows = this.tui?.terminal.rows ?? 30;
 		const columns = this.tui?.terminal.columns ?? 100;
 		return rows >= 30 && columns >= 80;
+	}
+
+	/**
+	 * The compact layout: the frame is on and the terminal has fewer than {@link COMPACT_MAX_ROWS}
+	 * rows. The footer's line rides the frame's bottom border, and the dashboard widget and the
+	 * footer step aside, so the chrome is the frame's three rows. Unknown until a component runs:
+	 * tall, so a session that never draws never folds.
+	 */
+	get compact(): boolean {
+		if (!this.config.frameEditor) return false;
+		const rows = this.tui?.terminal.rows;
+		return rows !== undefined && rows < COMPACT_MAX_ROWS;
+	}
+
+	private compactSeen?: boolean;
+	/** Set by the extension: what to do once the terminal crossed into or out of the compact layout. */
+	onLayoutChange?: () => void;
+	/**
+	 * Called from the renderers. The terminal is resized between renders, so this is where the
+	 * layout is noticed; the extension is told after the render pass, since it swaps a widget.
+	 */
+	noteLayout(): void {
+		const compact = this.compact;
+		if (compact === this.compactSeen) return;
+		this.compactSeen = compact;
+		if (this.onLayoutChange) setTimeout(this.onLayoutChange, 0);
 	}
 
 	resume(): void {

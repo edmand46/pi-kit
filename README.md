@@ -195,8 +195,11 @@ line ranges, exit status) — and the detail stays behind the usual expand.
 ## Bottom chrome
 
 A dashboard, a framed editor and a one-line status footer that share the same data and theme. Hides
-itself on terminals narrower than 80 columns or shorter than 30 rows, and drops the editor frame under
-45 rows — two border rows matter next to a dialog that already takes most of the height. `/bottom` toggles and configures
+itself on terminals narrower than 80 columns or shorter than 30 rows. Under 45 rows it folds into the
+frame's three rows: pi gives the editor's slot three rows whatever the editor draws, so there the
+bottom border carries the footer's gauge, cost, session time and clock, and the dashboard and the
+footer step aside — seven rows become three, and the layout follows the terminal as it is resized.
+`/bottom` toggles and configures
 the pieces, `f2` toggles the dashboard. The full command and config reference is in
 [`extensions/bottom/README.md`](extensions/bottom/README.md).
 
