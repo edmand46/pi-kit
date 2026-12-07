@@ -337,7 +337,7 @@ function ending(plan: Plan, wave: Wave): string {
 			"",
 			formatReviewCall(plan, wave.ready),
 			"",
-			"Read only each reviewer's `## Verdict`: `pass` → append ` done` to that row's Agent cell; `issues` → send that row's agent one fix-up (task = what is wrong and what the section requires, never `Task N`), then the reviewer call with that row alone; still `issues` → do the row yourself and mark it `self done`; `blocked` or no `## Verdict` → review that row yourself from the working tree. A row that stopped with `## Notes` is not reviewed: fix its section and send it again. Do not read the diffs. A row you did yourself (`Yours`) gets the reviewer call with that row alone once it lands. If you already sent the wave call in this run, do not send it again: send the reviewer call.",
+			"Read only each reviewer's `## Verdict`: `pass` → append ` done` to that row's Agent cell; `issues` → send that row's agent one fix-up (task = what is wrong and what the section requires, never `Task N`), then the reviewer call with that row alone; still `issues` → do the row yourself and mark it `self done`; `blocked` or no `## Verdict` → review that row yourself from the working tree. A row that stopped with `## Notes` is not reviewed: fix its section and send it again — to the same agent for a slip in the section, to `solver` (set the row's Agent cell) when the note names a decision the section left open. Do not read the diffs. A row you did yourself (`Yours`) gets the reviewer call with that row alone once it lands. If you already sent the wave call in this run, do not send it again: send the reviewer call.",
 		].join("\n");
 	}
 	const open = total - wave.done.length;

@@ -203,7 +203,7 @@ test("integration: 1 → (2, 3) → 4 — four runs of /flow demo follow plan_ne
 		assert.equal(calls.length, 2, "the wave call, then the reviewer call");
 		assert.equal(calls[1], calls[0].replaceAll('agent: "worker"', 'agent: "reviewer"'), "one reviewer per row of the wave, whatever its agent");
 		const verdicts = first.slice(first.lastIndexOf(calls[1]) + calls[1].length);
-		for (const fact of ["`pass` → append ` done`", "`issues` → send that row's agent one fix-up", "still `issues` → do the row yourself", "`blocked` or no `## Verdict` → review that row yourself"]) {
+		for (const fact of ["`pass` → append ` done`", "`issues` → send that row's agent one fix-up", "still `issues` → do the row yourself", "`blocked` or no `## Verdict` → review that row yourself", "to `solver` (set the row's Agent cell) when the note names a decision the section left open"]) {
 			assert.ok(verdicts.includes(fact), `after the reviewer call: ${fact}`);
 		}
 		assert.equal(

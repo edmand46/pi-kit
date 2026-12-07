@@ -7,7 +7,8 @@
   open goes to Notes, the row is a solver's — and a test per boundary the section names. A code A/B on one plan row, three workers: flash high
   matched `glm-5.4` high on everything mechanical at a twenty-fourth of the price ($0.013 against $0.312) and missed one `maxLength` boundary its
   own tests did not pin, which the reviewer caught; `glm-5.4` low contradicted the section and missed three, caught too. The grilling skill
-  now sends the worker only rows whose section specifies every change
+  now sends the worker only rows whose section specifies every change, and `plan_next`, the nudge, `/execute` and the skill say where a stopped
+  row goes next: back to the same agent for a slip in the section, to `solver` when the note names a decision the section left open
 - The `explorer` is fixed on `glm-5.3-flash` at `high`, with two rules in its body: line numbers only from `read` and `grep -n` — a dump
   through `cat`/`sed -n` has none, and a reconstructed one is a guess — and read the file around a grep hit before answering. An A/B on one
   facts task, run twice: flash high was the fullest of three both times, at $0.03 against $0.09–0.14 for `glm-5.4` low, which answered from

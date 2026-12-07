@@ -154,7 +154,10 @@ rows yourself.
    verdicts, not the diffs. A row you did yourself (`self`, or every row in
    `mode: self`) goes to the reviewer the same way, the call with that row
    alone. A task that returned `## Notes` with a spec problem is a task that
-   stopped — it is not reviewed: fix the spec section before sending it again.
+   stopped — it is not reviewed: fix the spec section before sending it again —
+   to the same agent for a slip, to `solver` (set the row's Agent cell) when
+   the note names a decision the section left open; a `worker` names it instead
+   of guessing, by design.
 4. **Fix up** at most once per task, on `issues`: send the row's agent the
    specific correction (same `spec`, task = the reviewer's issues and what the
    section requires — never `Task N`, which expands to the section again), then
