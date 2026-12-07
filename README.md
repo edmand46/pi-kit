@@ -451,7 +451,10 @@ today.
   by `glm` at every start — scripts run tool calls in parallel and filter the output before it reaches
   the model; `codemode.mode` stays at the default `on`, so the declared tools stay in front of the
   model and scripts are for batches, and edits and writes go through the ordinary tools (a script
-  that fails halfway is not undone). `enabledModels` narrows what `/model` and `Ctrl+P` cycle through
+  that fails halfway is not undone). `subagent` is registered `model-only`: declared to the model,
+  never callable from a script — a script shows one `Codemode` row instead of the live view and
+  cancels its calls when it ends — so agents start with a direct call, and its description carries no
+  `Codemode:` note. `enabledModels` narrows what `/model` and `Ctrl+P` cycle through
   to the router and its model. `steeringMode: "all"` delivers every message queued while the agent
   works together after the current turn, instead of one per turn.
 - **`mcp.json`** is [Playwright MCP](https://github.com/microsoft/playwright-mcp) as a headless

@@ -36,8 +36,12 @@ test("fresh install: pi -e <package> with only an API key → glm-auto routed to
 		assert.equal(code, 0, err.join("").slice(0, 500));
 		assert.equal(server.requests.length, 1);
 		assert.equal(server.requests[0].body.model, "glm-5.4", "glm-auto selected at start, routed to the main model");
-		const tools = (server.requests[0].body.tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name);
+		const declared = server.requests[0].body.tools as Array<{ function: { name: string; description?: string } }>;
+		const tools = declared.map((tool) => tool.function.name);
 		for (const name of ["read", "bash", "edit", "write", "grep", "find", "ls", "codemode", "subagent"]) assert.ok(tools.includes(name), `${name} declared to the model`);
+		const description = (name: string) => declared.find((tool) => tool.function.name === name)?.function.description ?? "";
+		assert.match(description("read"), /Codemode:/, "codemode.mode on: a script-callable tool's description says how scripts call it");
+		assert.doesNotMatch(description("subagent"), /Codemode:/, "subagent is model-only: no script note, so the model calls it directly");
 		assert.equal(existsSync(join(agentDir, "settings.json")), false, "a headless run never writes settings");
 		const answer = out.join("").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; message?: { role: string; content?: Array<{ text?: string }> } }).find((event) => event.type === "message_end" && event.message?.role === "assistant");
 		assert.equal(answer?.message?.content?.[0]?.text, "hi there");

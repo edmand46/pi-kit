@@ -69,6 +69,15 @@ function discoverIsolated(scope: "user" | "project" | "both" = "user", glmJson?:
 }
 const BUILTIN = discoverIsolated().agents;
 
+test("the tool is registered model-only: declared to the model, never callable from a codemode script", async () => {
+	let tool: any;
+	const pi = new Proxy({} as Record<string, unknown>, { get: (_t, key) => (key === "registerTool" ? (d: any) => (tool = d) : () => () => {}) });
+	(await import(SUBAGENT_EXTENSION)).default(pi as never);
+	assert.equal(tool.name, "subagent");
+	assert.equal(tool.exposure, "model-only", "a script cannot start an agent: the model calls subagent directly");
+	assert.doesNotMatch(tool.description, /Codemode/, "the definition carries no script note; pi adds it to script-callable tools at loadout time");
+});
+
 test("pi-kit ships explorer, reviewer, worker and solver as built-in agents — explorer and worker fixed on glm-5.3-flash at high, the others on the router's models", () => {
 	const byName = new Map(BUILTIN.map((agent) => [agent.name, agent]));
 	assert.deepEqual(

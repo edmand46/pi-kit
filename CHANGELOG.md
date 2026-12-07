@@ -27,6 +27,10 @@
   approved plan — the row's section and Context, `git diff HEAD -- <Files>` plus untracked files read in full, the row's acceptance run itself —
   and answers `## Verdict` (`pass` | `issues` | `blocked`) with `## Issues` (path:line, what is wrong, against which requirement), `## Checks`
   and `## Not checked`
+- `subagent` is registered `model-only`. With `codemode` on, the tool's description ended in `Codemode: tools.subagent(args) resolves to a
+  string` and the model took the hint: agents started from a script, which shows one `Codemode` row instead of the live view and cancels its
+  calls when it ends. The tool stays declared and is called directly; a script that tries fails with `TypeError: tools.subagent does not exist`
+  and makes no call — `ALL_TOOLS` lists only the callable tools — the way a script cannot start `codemode`
 
 ### flow
 - `plan_next` returns the exact reviewer call next to the wave's, in the ending and in the nudge; after a wave the main session sends it, reads

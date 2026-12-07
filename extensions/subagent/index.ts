@@ -1325,6 +1325,10 @@ export default function (pi: ExtensionAPI) {
 			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
 		].join(" "),
 		parameters: SubagentParams,
+		// `model-only`: declared to the model, never callable from a `codemode` script. A script that
+		// starts agents loses the live view and the report in its output, and a script that ends
+		// cancels its calls. The model calls `subagent` directly.
+		exposure: "model-only",
 
 		async execute(_toolCallId, params, signal, rawOnUpdate, ctx) {
 			try {
