@@ -2,6 +2,12 @@
 
 ## [1.9.0] - 2026-12-06
 
+### the transcript keeps its height
+- `ask_user_question` is one line in the transcript — the header and the option count while the dialog is open, the answers once it
+  closes — shadowing the dialog package's preview row: on a 45-row panel the dialog took 70% of the height and the agent's text had
+  the rest minus a three-row box. The bottom chrome drops the editor frame under 45 rows, and `config/rpiv-todo/config.json`
+  (`maxWidgetLines: 4` against the default 12) is the copy of the todo widget's budget — copy it to `~/.config/rpiv-todo/`
+
 ### subagent
 - The `reviewer` stays on the router's main model, with the numbers to show for it: on the same three diffs with known bugs, `glm-5.4` high named
   the real issue in each (`pass` / `issues` / `issues` — the off-by-one at a `maxLength` boundary, a multi-character separator cut) and `glm-5.3-flash`

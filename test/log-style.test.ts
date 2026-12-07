@@ -191,4 +191,30 @@ test("a tool with a renderer of its own keeps it; the styled tools never ask", (
 	const { renderer } = loadWith(() => own);
 	assert.equal(renderer("subagent"), own, "next() wins for a tool with its own renderer");
 	assert.equal((renderer("read") as { renderShell?: string }).renderShell, "self", "a styled tool gets the kit's shell");
+	// The dialog package draws a preview in the transcript; the kit's one line shadows it.
+	assert.equal((renderer("ask_user_question") as { renderShell?: string }).renderShell, "self", "ask_user_question is shadowed, next never asked");
+});
+
+test("ask_user_question is one line: the header and the option count while the dialog is open, the answers once it closes", () => {
+	const { renderer } = loadWith(() => ({ renderResult: () => {} }));
+	const args = {
+		questions: [
+			{
+				header: "Что исправить",
+				question: "Что исправить сейчас? Отметьте нужное.",
+				multiSelect: true,
+				options: [{ label: "Баги Gateway + C#" }, { label: "Nil-check Storage" }, { label: "Комментарии" }, { label: "11 одиночных хелперов" }],
+			},
+		],
+	};
+	assert.deepEqual(lines(renderer("ask_user_question"), { args }), ["○ Ask Что исправить · 4 options"], "no box, no padding: one line while it waits");
+	const result = {
+		content: [{ type: "text", text: 'User has answered your questions: "Что исправить сейчас?"="Баги Gateway + C#, Комментарии". You can now continue with the user\'s answers in mind.' }],
+		details: { answers: [{ kind: "multi", selected: ["Баги Gateway + C#", "Комментарии"], answer: "", questionIndex: 0 }], cancelled: false },
+	};
+	assert.deepEqual(lines(renderer("ask_user_question"), { args, result, durationMs: 379_000 }), ["● Ask Что исправить → Баги Gateway + C#, Комментарии · 379s"]);
+	const declined = { content: [{ type: "text", text: "User declined to answer questions" }], details: { answers: [], cancelled: true } };
+	assert.deepEqual(lines(renderer("ask_user_question"), { args, result: declined, durationMs: 1_000 }), ["● Ask Что исправить → declined · 1.0s"]);
+	const two = { questions: [{ header: "A", question: "a?", options: [{ label: "x" }, { label: "y" }] }, { header: "B", question: "b?", options: [{ label: "z" }] }] };
+	assert.equal(lines(renderer("ask_user_question"), { args: two, expanded: true, result: { ...result, details: { answers: [{ kind: "option", answer: "x" }, { kind: "custom", answer: "свой текст" }] } }, durationMs: 10 })[0], "● Ask 2 questions → x · свой текст · 0.0s");
 });

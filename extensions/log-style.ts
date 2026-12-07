@@ -543,6 +543,7 @@ function describe(view: View): Row {
     find: findRow,
     ls: lsRow,
     codemode: codemodeRow,
+    ask_user_question: askRow,
   };
   // A tool with no row of its own — an MCP tool, mostly — reads as the generic row.
   const row = (builders[view.name] ?? genericRow)(view);
@@ -624,6 +625,41 @@ export function genericRow(view: View): Row {
     row.body = view.isError ? lines.slice(1) : lines;
   }
   return row;
+}
+
+/** `ask_user_question`: its dialog owns the bottom of the screen, so the transcript keeps one line — the header and the option count while it is open, the answers once it closes. */
+export function askRow(view: View): Row {
+  const questions = Array.isArray(view.args?.questions) ? (view.args.questions as AskQuestion[]) : [];
+  const first = questions[0];
+  const subject = questions.length > 1 ? `${questions.length} questions` : str(first?.header) || str(first?.question) || "";
+  const options = first && Array.isArray(first.options) ? first.options.length : 0;
+  const row: Row = {
+    label: "Ask",
+    target: subject ? `${subject} · ${options} options` : "",
+    facts: [],
+    failed: false,
+    handledError: false,
+    detail: "",
+    output: [],
+    body: [],
+  };
+  if (view.result && !view.isPartial) {
+    const details = view.result.details as { answers?: AskAnswer[]; cancelled?: boolean } | undefined;
+    if (details?.cancelled || resultText(view.result).includes("declined")) row.target = `${subject} → declined`;
+    else if (details?.answers?.length) row.target = `${subject} → ${details.answers.map(askAnswer).join(" · ")}`;
+    row.facts.push(...seconds(view.durationMs));
+    // The envelope stays under expand: the line already carries the answers.
+    row.output = [resultText(view.result)];
+  }
+  return row;
+}
+
+type AskQuestion = { header?: string; question?: string; options?: unknown[] };
+type AskAnswer = { kind?: string; answer?: string; selected?: string[] };
+
+function askAnswer(answer: AskAnswer): string {
+  const picked = answer.kind === "multi" ? [...(answer.selected ?? []), ...(answer.answer ? [answer.answer] : [])] : [answer.answer ?? ""];
+  return picked.filter(Boolean).join(", ") || "(no input)";
 }
 
 function renderLines(view: View, width: number): string[] {
@@ -732,8 +768,10 @@ export default function (pi: ExtensionAPI) {
     });
   pi.registerToolRenderer((toolName, next) => {
     // A tool with a renderer of its own keeps it (subagent, plan_next); one without — an MCP tool,
-    // mostly — gets the kit's row instead of pi's box, with its markdown read.
-    if (STYLED_TOOLS.has(toolName)) return selfShell(toolName);
+    // mostly — gets the kit's row instead of pi's box, with its markdown read. ask_user_question is
+    // shadowed on purpose: the dialog package draws a preview in the transcript, and its dialog already
+    // takes most of the screen — the transcript keeps one line for it.
+    if (STYLED_TOOLS.has(toolName) || toolName === "ask_user_question") return selfShell(toolName);
     return next() ?? selfShell(toolName);
   });
 }

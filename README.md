@@ -185,6 +185,7 @@ line ranges, exit status) — and the detail stays behind the usual expand.
   size. `codemode` shows `● Codemode read ×2 · bash · 1.4s · 12 lines` and the first output line, and
   while the script runs the latest calls with their status; expand shows the script, every nested call
   and the full output.
+- **`ask_user_question` in one line.** The question dialog owns the bottom of the screen (up to 70% of the height), so the transcript keeps one line for it: `Ask Что исправить · 4 options` while it is open, `→ the answers` once it closes — the dialog package's preview row is shadowed on purpose.
 - **Everything else.** A tool without a renderer of its own — an MCP tool, mostly — gets the same row
   instead of pi's box: the name as a title (`playwright/browser_evaluate`), the arguments in a word (a
   long one as `function=… (13 lines)`), the result read as markdown — headings, links and code without
@@ -194,7 +195,8 @@ line ranges, exit status) — and the detail stays behind the usual expand.
 ## Bottom chrome
 
 A dashboard, a framed editor and a one-line status footer that share the same data and theme. Hides
-itself on terminals narrower than 80 columns or shorter than 30 rows. `/bottom` toggles and configures
+itself on terminals narrower than 80 columns or shorter than 30 rows, and drops the editor frame under
+45 rows — two border rows matter next to a dialog that already takes most of the height. `/bottom` toggles and configures
 the pieces, `f2` toggles the dashboard. The full command and config reference is in
 [`extensions/bottom/README.md`](extensions/bottom/README.md).
 
@@ -437,6 +439,7 @@ rebuilt from here. Copy the files over by hand — nothing restores them automat
 | `keybindings.json` | Session actions without a default key: `Ctrl+Shift+N` new session, `Alt+T` tree, `Ctrl+Shift+R` resume, `Ctrl+Shift+K` fork | yes |
 | `mcp.json` | Playwright MCP as a headless browser | yes |
 | `bottom.json` | Bottom chrome overrides; every default lives in the code | yes |
+| `~/.config/rpiv-todo/config.json` | The todo widget's row budget above the editor — 4 lines instead of 12, so the transcript keeps its height | yes, in `config/rpiv-todo/` |
 | `web-search.json` | The `pi-web-access` config, with its keys | example only, keys `<redacted>` |
 | `auth.json`, `sessions/`, `models-store.json`, `memory/` | Credentials, chat history, the pi.dev catalog cache, long-term memory | no — they stay on the machine |
 

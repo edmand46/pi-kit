@@ -62,7 +62,12 @@ export class BottomDashboard implements Component {
 	dispose(): void {}
 }
 
+/** Below this many rows the frame costs more than it gives: two border rows on a 40-row panel, next to a dialog that already takes 70%. */
+export const FRAME_MIN_ROWS = 45;
+
 export class BottomEditor extends CustomEditor {
+	private terminalRows: () => number;
+
 	constructor(
 		tui: TUI,
 		editorTheme: EditorTheme,
@@ -72,6 +77,7 @@ export class BottomEditor extends CustomEditor {
 	) {
 		super(tui, editorTheme, keybindings, { paddingX: 2 });
 		model.tui = tui;
+		this.terminalRows = () => tui.terminal.rows;
 	}
 
 	setPaddingX(padding: number): void {
@@ -91,6 +97,13 @@ export class BottomEditor extends CustomEditor {
 
 	render(width: number): string[] {
 		const lines = super.render(width);
+		// No frame on a short terminal: pi draws the editor between a top and a bottom border line — the
+		// autocomplete rows, when any, follow the bottom one — and the side edges are the frame's own.
+		if (this.terminalRows() < FRAME_MIN_ROWS) {
+			if (lines.length < 2) return lines;
+			const bottom = 1 + contentLineCount(this, lines.length);
+			return bottom < lines.length ? [...lines.slice(1, bottom), ...lines.slice(bottom + 1)] : lines.slice(1, -1);
+		}
 		const count = contentLineCount(this, lines.length);
 		if (width < 8 || count <= 0) return lines;
 
